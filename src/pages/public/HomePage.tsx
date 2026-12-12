@@ -24,7 +24,7 @@ export function HomePage() {
       (entries) => {
         for (const entry of entries) {
           if (entry.isIntersecting) {
-            video.play().catch(() => {});
+            video.play().catch(() => { });
           } else {
             video.pause();
           }
@@ -45,16 +45,16 @@ export function HomePage() {
       />
 
       {/* 1. Full-Screen Cinematic Hero */}
-      <section className="relative flex min-h-[88vh] items-end bg-[#18271D] text-[#F5F0E7]">
+      <section className="relative flex min-h-[88vh] items-end overflow-hidden bg-[#18271D] text-[#F5F0E7]">
         <img
-          src="/images/hero/mediterranean-villa-1600.jpg"
-          srcSet="/images/hero/mediterranean-villa-800.jpg 800w, /images/hero/mediterranean-villa-1200.jpg 1200w, /images/hero/mediterranean-villa-1600.jpg 1600w"
+          src="/images/hero/sunlit-courtyard-villa-oasis-1600.jpg"
+          srcSet="/images/hero/sunlit-courtyard-villa-oasis-800.jpg 800w, /images/hero/sunlit-courtyard-villa-oasis-1200.jpg 1200w, /images/hero/sunlit-courtyard-villa-oasis-1600.jpg 1600w"
           sizes="100vw"
           fetchPriority="high"
           loading="eager"
           decoding="async"
-          alt="Mediterranean villa pool courtyard with arched terrace at golden hour"
-          className="absolute inset-0 h-full w-full object-cover object-center"
+          alt="Sunlit Courtyard Villa Oasis with swimming pool"
+          className="aureva-hero-zoom absolute inset-0 h-full w-full object-cover object-center"
         />
         <div
           aria-hidden="true"

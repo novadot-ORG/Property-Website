@@ -23,6 +23,12 @@ const fieldClassName =
 const dateFieldClassName =
   '[&_input]:border-[#DCC8AD] [&_input]:bg-white [&_input]:text-[#29251F] [&_input:focus]:border-[#18271D] [&_button]:text-[#B9975B]';
 
+function todayIso(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 export function VillaSearchBar() {
   const navigate = useNavigate();
   const [region, setRegion] = useState('All');
@@ -30,6 +36,13 @@ export function VillaSearchBar() {
   const [checkOut, setCheckOut] = useState('');
   const [adults, setAdults] = useState('');
   const [children, setChildren] = useState('');
+  const today = todayIso();
+
+  const handleCheckInChange = (iso: string) => {
+    setCheckIn(iso);
+    // Keep check-out selectable: clear it if it is no longer after the new check-in.
+    if (iso && checkOut && checkOut <= iso) setCheckOut('');
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -77,7 +90,7 @@ export function VillaSearchBar() {
           Check In
         </label>
         <div className={dateFieldClassName}>
-          <DateInput id="search-checkin" value={checkIn} onChange={setCheckIn} />
+          <DateInput id="search-checkin" value={checkIn} min={today} onChange={handleCheckInChange} />
         </div>
       </div>
 
@@ -90,7 +103,7 @@ export function VillaSearchBar() {
           <DateInput
             id="search-checkout"
             value={checkOut}
-            min={checkIn || undefined}
+            min={checkIn || today}
             onChange={setCheckOut}
           />
         </div>

@@ -38,6 +38,11 @@ function toIso(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+function todayIso(): string {
+  const now = new Date();
+  return toIso(new Date(now.getFullYear(), now.getMonth(), now.getDate()));
+}
+
 function digitsToDisplay(raw: string): string {
   const digits = raw.replace(/\D/g, '').slice(0, 8);
   if (digits.length <= 2) return digits;
@@ -114,25 +119,35 @@ export function DateInput({ id, value, onChange, min, disabledRanges, className 
     };
   }, [open]);
 
+  // Nothing before today can ever be selected (min can only push this later).
+  const today = todayIso();
+  const earliestIso = min && min > today ? min : today;
+  const earliestDate = parseIso(earliestIso) ?? new Date();
+
   const disabledMatchers = useMemo(() => {
     const matchers: Array<Date | { from: Date; to: Date } | { before: Date }> = [];
-    const minDate = min ? parseIso(min) : undefined;
-    if (minDate) matchers.push({ before: minDate });
+    const earliest = parseIso(earliestIso);
+    if (earliest) matchers.push({ before: earliest });
     for (const range of disabledRanges ?? []) {
       const from = parseIso(range.from);
       const to = parseIso(range.to);
       if (from && to) matchers.push({ from, to });
     }
     return matchers;
-  }, [min, disabledRanges]);
+  }, [earliestIso, disabledRanges]);
 
   const isDisabledIso = (iso: string): boolean => {
-    if (min && iso < min) return true;
+    if (iso < earliestIso) return true;
     return (disabledRanges ?? []).some((r) => iso >= r.from && iso <= r.to);
   };
 
+  const disabledMessage = (iso: string): string =>
+    iso < earliestIso
+      ? 'Past dates cannot be selected — please choose today or a future date.'
+      : 'This date is already booked — please choose another date.';
+
   const selectedDate = parseIso(value);
-  const initialMonth = selectedDate ?? parseIso(min ?? '') ?? new Date();
+  const initialMonth = selectedDate && selectedDate >= earliestDate ? selectedDate : earliestDate;
 
   const handleTextChange = (raw: string) => {
     const formatted = digitsToDisplay(raw);
@@ -145,7 +160,7 @@ export function DateInput({ id, value, onChange, min, disabledRanges, className 
     const iso = displayToIso(formatted);
     if (iso) {
       if (isDisabledIso(iso)) {
-        setLocalError('This date is already booked — please choose another date.');
+        setLocalError(disabledMessage(iso));
         return;
       }
       setLocalError(null);
@@ -157,7 +172,7 @@ export function DateInput({ id, value, onChange, min, disabledRanges, className 
     if (!day) return;
     const iso = toIso(day);
     if (isDisabledIso(iso)) {
-      setLocalError('This date is already booked — please choose another date.');
+      setLocalError(disabledMessage(iso));
       return;
     }
     setLocalError(null);
@@ -210,6 +225,7 @@ export function DateInput({ id, value, onChange, min, disabledRanges, className 
               selected={selectedDate}
               onSelect={handleSelect}
               disabled={disabledMatchers}
+              startMonth={earliestDate}
               defaultMonth={initialMonth}
             />
           </div>,
