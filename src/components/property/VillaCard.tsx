@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, BedDouble, Bath, Star, Users } from 'lucide-react';
+import { BedDouble, Bath, Star, Users } from 'lucide-react';
 import type { Villa } from '@/types/property';
 import { ROUTES } from '@/constants/routes';
 import { formatCurrencyGbp } from '@/utils/format';
@@ -74,16 +74,6 @@ export function VillaCard({ villa }: VillaCardProps) {
             <span className="font-semibold text-[#241B13]">{villa.rating.toFixed(2)}</span> ({villa.reviewCount}{' '}
             reviews)
           </span>
-        </div>
-
-        <div className="mt-6 pt-1">
-          <Link
-            to={ROUTES.villaDetail(villa.slug)}
-            className="inline-flex w-full items-center justify-between border border-[#5B4632]/40 px-4 py-3 text-xs font-medium tracking-[0.12em] uppercase text-[#241B13] transition-colors hover:border-[#5B4632] hover:bg-[#5B4632] hover:text-[#F4D9A0]"
-          >
-            <span>View Villa</span>
-            <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
         </div>
       </div>
     </article>

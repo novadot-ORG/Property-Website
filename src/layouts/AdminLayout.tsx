@@ -100,7 +100,7 @@ export function AdminLayout() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#FAF6EE] text-[#241B13]">
-      <header className="sticky top-0 z-40 border-b border-[#F4D9A0]/25 bg-[#5B4632] text-[#FAF6EE] shadow-sm">
+      <header className="sticky top-0 z-40 border-b border-[#D5B77A]/35 bg-[#18271D] text-[#F5F0E7] shadow-[0_12px_32px_-18px_rgba(24,39,29,0.65)]">
         <div className="mx-auto flex h-16 max-w-none items-center justify-between px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             {scope && (
@@ -108,7 +108,7 @@ export function AdminLayout() {
                 type="button"
                 onClick={() => setMobileOpen(true)}
                 aria-label="Open navigation menu"
-                className="flex h-10 w-10 items-center justify-center rounded-lg hover:bg-[#FAF6EE]/10 lg:hidden"
+                className="flex h-10 w-10 items-center justify-center rounded-lg hover:bg-[#F5F0E7]/10 lg:hidden"
               >
                 <Menu className="h-5 w-5" />
               </button>
@@ -117,7 +117,7 @@ export function AdminLayout() {
               <AurevaLogo />
             </Link>
           </div>
-          <span className="rounded-full border border-[#F4D9A0]/35 bg-[#241B13]/40 px-3.5 py-1 text-[10px] font-medium tracking-[0.18em] uppercase text-[#F4D9A0]">
+          <span className="rounded-full border border-[#D5B77A]/40 bg-[#F5F0E7]/10 px-3.5 py-1 text-[10px] font-medium tracking-[0.18em] uppercase text-[#EAD9AE]">
             {portalLabel}
           </span>
         </div>
