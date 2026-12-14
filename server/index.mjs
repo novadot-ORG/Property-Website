@@ -96,20 +96,36 @@ function shiftDateTimeIso(dateStr, timeStr, deltaHours) {
   return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
 }
 
+function parseLocalDateTime(value) {
+  if (!value) return null;
+  const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  if (!match) return null;
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4] || 0), Number(match[5] || 0));
+}
+
+// Lazily auto-assign scheduled housekeeping work once its start time arrives
+// (e.g. the post-checkout pack due 1 hour after the guest leaves).
+function activateDueHousekeepingTasks() {
+  const now = new Date();
+  const pending = db
+    .prepare("SELECT id, due_date FROM HousekeepingTasks WHERE status = 'Pending' AND due_date IS NOT NULL")
+    .all();
+  const stmt = db.prepare("UPDATE HousekeepingTasks SET status = 'Assigned' WHERE id = ? AND status = 'Pending'");
+  for (const task of pending) {
+    const due = parseLocalDateTime(task.due_date);
+    if (due && due <= now) stmt.run(task.id);
+  }
+}
+
 function createCheckoutTurnoverTask(propertyId, checkoutDate, checkoutTime) {
   const room = db.prepare('SELECT id FROM Rooms WHERE property_id = ? LIMIT 1').get(propertyId);
   if (!room) return null;
-  // Turnover work pack: works start right after checkout and must finish before the next arrival.
-  const nextArrival = db
-    .prepare(
-      `SELECT check_in FROM Reservations
-       WHERE property_id = ? AND status NOT IN ('Cancelled', 'Checked-Out') AND check_in >= date('now')
-       ORDER BY check_in ASC LIMIT 1`
-    )
-    .get(propertyId);
-  const dueDate = nextArrival ? nextArrival.check_in : new Date().toISOString().slice(0, 10);
-  // Final inspection is due 1 hour after the guest checks out (status check of the whole villa).
-  const inspectionDue = checkoutDate ? shiftDateTimeIso(checkoutDate, checkoutTime || '11:00', 1) : dueDate;
+  // Post-checkout villa-management work pack: every job is auto-assigned to
+  // Hannah Mercer (usr-hk) and starts 1 hour after the guest checks out —
+  // linen strip & clothes-wash dispatch, guest essential-kit change, the
+  // cleaning turnover and the final villa status inspection.
+  const fallbackDue = new Date().toISOString().slice(0, 10);
+  const workStart = checkoutDate ? shiftDateTimeIso(checkoutDate, checkoutTime || '11:00', 1) : fallbackDue;
   const workTypes = [
     'Checkout Turnover',
     'Linen Strip & Laundry Dispatch',
@@ -121,7 +137,7 @@ function createCheckoutTurnoverTask(propertyId, checkoutDate, checkoutTime) {
     const id = `HK-${crypto.randomUUID().slice(0, 6)}`;
     db.prepare(
       "INSERT INTO HousekeepingTasks (id, property_id, room_id, task_type, status, assigned_to, due_date) VALUES (?, ?, ?, ?, 'Pending', 'usr-hk', ?)"
-    ).run(id, propertyId, room.id, taskType, taskType === 'Final Inspection' ? inspectionDue : dueDate);
+    ).run(id, propertyId, room.id, taskType, workStart);
     if (!firstId) firstId = id;
   }
   // Room clothes/towels from this room go to laundry as a Dirty record when a requirement quantity is known.
@@ -847,10 +863,22 @@ const server = http.createServer(async (req, res) => {
                  VALUES (?, ?, ?, 'Appliance Fault', ?, ?, ?, 'CRITICAL', 'usr-tech', 'Open', date('now'))`
               ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, asset.property_id, asset.room_id, dedupe, `${asset.name} is ${status}`, status);
 
-              db.prepare(
-                `INSERT INTO MaintenanceRequests (id, property_id, room_id, asset_id, category, title, priority, status, assigned_to)
-                 VALUES (?, ?, ?, ?, 'Appliances', ?, 'CRITICAL', 'Assigned', 'usr-tech')`
-              ).run(`MNT-${crypto.randomUUID().slice(0, 6)}`, asset.property_id, asset.room_id, asset.id, `${asset.name} — ${status}`);
+              const faultTitle = `${asset.name} — ${status}`;
+              const existingFault = db
+                .prepare(
+                  "SELECT id FROM MaintenanceRequests WHERE asset_id = ? AND status NOT IN ('Completed', 'Verified') LIMIT 1"
+                )
+                .get(asset.id);
+              if (existingFault) {
+                // Same fault already being tracked — refresh it to the latest status
+                // instead of adding another identical request every time status is saved.
+                db.prepare('UPDATE MaintenanceRequests SET title = ? WHERE id = ?').run(faultTitle, existingFault.id);
+              } else {
+                db.prepare(
+                  `INSERT INTO MaintenanceRequests (id, property_id, room_id, asset_id, category, title, priority, status, assigned_to)
+                   VALUES (?, ?, ?, ?, 'Appliances', ?, 'CRITICAL', 'Assigned', 'usr-tech')`
+                ).run(`MNT-${crypto.randomUUID().slice(0, 6)}`, asset.property_id, asset.room_id, asset.id, faultTitle);
+              }
             }
           }
         });
@@ -858,6 +886,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/housekeeping' && req.method === 'GET') {
+        activateDueHousekeepingTasks();
         const tasks = db
           .prepare(
             `SELECT h.*, p.name as property_name, r.name as room_name, u.full_name as assignee_name
@@ -1081,10 +1110,18 @@ const server = http.createServer(async (req, res) => {
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'usr-tech', 'Open', date('now'))`
             ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, property_id, room_id ?? null, category, `facility:${id}`, `${category}: ${item_name} FAILED (${notes || 'Inspection failed'})`, 'FAIL', prio);
 
-            db.prepare(
-              `INSERT INTO MaintenanceRequests (id, property_id, room_id, category, title, priority, status, assigned_to)
-               VALUES (?, ?, ?, ?, ?, ?, 'Assigned', 'usr-tech')`
-            ).run(`MNT-${crypto.randomUUID().slice(0, 6)}`, property_id, room_id ?? null, category, `${item_name} — Inspection Failure`, prio);
+            const faultTitle = `${item_name} — Inspection Failure`;
+            const existingFault = db
+              .prepare(
+                "SELECT id FROM MaintenanceRequests WHERE title = ? AND property_id = ? AND status NOT IN ('Completed', 'Verified') LIMIT 1"
+              )
+              .get(faultTitle, property_id);
+            if (!existingFault) {
+              db.prepare(
+                `INSERT INTO MaintenanceRequests (id, property_id, room_id, category, title, priority, status, assigned_to)
+                 VALUES (?, ?, ?, ?, ?, ?, 'Assigned', 'usr-tech')`
+              ).run(`MNT-${crypto.randomUUID().slice(0, 6)}`, property_id, room_id ?? null, category, faultTitle, prio);
+            }
 
             if (prio === 'CRITICAL' && room_id) {
               db.prepare("UPDATE Rooms SET maintenance_status = 'Out of Service' WHERE id = ?").run(room_id);
@@ -1412,6 +1449,7 @@ const server = http.createServer(async (req, res) => {
 
       // ================= SUPER ADMIN =================
       if (pathname === '/api/super/dashboard' && req.method === 'GET') {
+        activateDueHousekeepingTasks();
         const totalProperties = db.prepare('SELECT COUNT(*) as c FROM Properties').get().c;
         const unresolvedAlerts = db.prepare("SELECT COUNT(*) as c FROM Alerts WHERE status != 'Resolved'").get().c;
         const properties = db
@@ -1451,12 +1489,40 @@ const server = http.createServer(async (req, res) => {
           .prepare("SELECT COUNT(*) as c FROM Reservations WHERE check_in >= date('now') AND status != 'Cancelled'")
           .get().c;
 
+        const pendingHousekeeping = db.prepare("SELECT COUNT(*) as c FROM HousekeepingTasks WHERE status != 'Room Ready'").get().c;
+        const laundryActive = db.prepare("SELECT COUNT(*) as c FROM LaundryRecords WHERE stage != 'Ready'").get().c;
+        const housekeepingTasks = db
+          .prepare(
+            `SELECT t.*, p.name as property_name, rm.name as room_name, u.full_name as assigned_name
+             FROM HousekeepingTasks t
+             JOIN Properties p ON p.id = t.property_id
+             LEFT JOIN Rooms rm ON rm.id = t.room_id
+             LEFT JOIN Users u ON u.id = t.assigned_to
+             WHERE t.status != 'Room Ready'
+             ORDER BY t.due_date ASC, t.created_at DESC
+             LIMIT 12`
+          )
+          .all();
+        const laundryRecords = db
+          .prepare(
+            `SELECT l.*, p.name as property_name, i.name as item_name
+             FROM LaundryRecords l
+             JOIN Properties p ON p.id = l.property_id
+             JOIN InventoryItems i ON i.id = l.item_id
+             WHERE l.stage != 'Ready'
+             ORDER BY l.updated_at DESC
+             LIMIT 8`
+          )
+          .all();
+
         return sendJson(res, 200, {
-          kpis: { totalProperties, unresolvedAlerts, staffCount: staff.length, totalBookings, upcomingBookings },
+          kpis: { totalProperties, unresolvedAlerts, staffCount: staff.length, totalBookings, upcomingBookings, pendingHousekeeping, laundryActive },
           properties,
           alerts,
           staff,
           auditLogs,
+          housekeepingTasks,
+          laundryRecords,
         });
       }
 
@@ -1490,6 +1556,7 @@ const server = http.createServer(async (req, res) => {
              ORDER BY CASE a.priority WHEN 'CRITICAL' THEN 0 WHEN 'URGENT' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END, a.created_at DESC`
           )
           .all(propId);
+        activateDueHousekeepingTasks();
         const housekeepingTasks = db
           .prepare(
             `SELECT t.*, rm.name AS room_name, u.full_name AS assigned_name
@@ -1498,6 +1565,15 @@ const server = http.createServer(async (req, res) => {
              LEFT JOIN Users u ON u.id = t.assigned_to
              WHERE t.property_id = ?
              ORDER BY t.due_date ASC, t.created_at DESC`
+          )
+          .all(propId);
+        const laundryRecords = db
+          .prepare(
+            `SELECT l.*, i.name AS item_name
+             FROM LaundryRecords l
+             JOIN InventoryItems i ON i.id = l.item_id
+             WHERE l.property_id = ?
+             ORDER BY l.updated_at DESC`
           )
           .all(propId);
         const today = new Date().toISOString().slice(0, 10);
@@ -1510,7 +1586,7 @@ const server = http.createServer(async (req, res) => {
           openAlerts: alerts.filter((a) => a.status !== 'Resolved').length,
           roomsReady: rooms.filter((r) => r.cleaning_status === 'Room Ready').length,
         };
-        return sendJson(res, 200, { property, rooms, bookings, alerts, housekeepingTasks, stats });
+        return sendJson(res, 200, { property, rooms, bookings, alerts, housekeepingTasks, laundryRecords, stats });
       }
 
       if (pathname === '/api/super/properties' && req.method === 'POST') {
@@ -1920,6 +1996,79 @@ const server = http.createServer(async (req, res) => {
           }
         });
         logAudit(user.id, 'USER_UPDATE', 'User', targetId, `Updated ${cleanEmail}`);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/super/users/') && req.method === 'DELETE') {
+        const targetId = pathname.split('/').pop();
+        const existing = db.prepare('SELECT * FROM Users WHERE id = ?').get(targetId);
+        if (!existing) return sendJson(res, 404, { error: 'User not found' });
+        if (targetId === user.id) {
+          return sendJson(res, 400, { error: 'You cannot delete your own account' });
+        }
+        const isSuperTarget =
+          db
+            .prepare(
+              `SELECT COUNT(*) AS c FROM UserRoles ur JOIN Roles r ON r.id = ur.role_id
+               WHERE ur.user_id = ? AND r.scope = 'super'`
+            )
+            .get(targetId).c > 0;
+        if (isSuperTarget) {
+          const superCount = db
+            .prepare(
+              `SELECT COUNT(DISTINCT ur.user_id) AS c FROM UserRoles ur JOIN Roles r ON r.id = ur.role_id
+               WHERE r.scope = 'super'`
+            )
+            .get().c;
+          if (superCount <= 1) {
+            return sendJson(res, 400, { error: 'Cannot delete the last Super Administrator account' });
+          }
+        }
+        // Guest accounts with booking history are protected — deactivate instead.
+        const linkedGuest = db.prepare('SELECT id FROM Guests WHERE email = ?').get(existing.email);
+        if (linkedGuest) {
+          const bookingCount = db.prepare('SELECT COUNT(*) AS c FROM Reservations WHERE guest_id = ?').get(linkedGuest.id).c;
+          if (bookingCount > 0) {
+            return sendJson(res, 409, {
+              error: 'This guest has booking history — deactivate the account instead of deleting so past stays are preserved.',
+            });
+          }
+        }
+        // Users with open assigned work are protected — reassign or deactivate instead.
+        const openAssigned = [
+          "SELECT COUNT(*) AS c FROM HousekeepingTasks WHERE assigned_to = ? AND status != 'Room Ready'",
+          "SELECT COUNT(*) AS c FROM MaintenanceRequests WHERE assigned_to = ? AND status NOT IN ('Completed', 'Verified')",
+          "SELECT COUNT(*) AS c FROM Alerts WHERE assigned_to = ? AND status != 'Resolved'",
+          "SELECT COUNT(*) AS c FROM Tasks WHERE assigned_to = ? AND status IN ('Pending', 'In Progress')",
+        ].reduce((sum, sql) => sum + db.prepare(sql).get(targetId).c, 0);
+        if (openAssigned > 0) {
+          return sendJson(res, 409, {
+            error: 'This user still has open assigned work — reassign it or deactivate the account instead of deleting.',
+          });
+        }
+        try {
+          withTransaction(() => {
+            db.prepare('UPDATE Properties SET manager_id = NULL WHERE manager_id = ?').run(targetId);
+            db.prepare('UPDATE HousekeepingTasks SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
+            db.prepare('UPDATE MaintenanceRequests SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
+            db.prepare('UPDATE Alerts SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
+            db.prepare('UPDATE Tasks SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
+            db.prepare('UPDATE TurnoverInspections SET inspector_id = ? WHERE inspector_id = ?').run(user.id, targetId);
+            db.prepare('UPDATE AuditLogs SET user_id = NULL WHERE user_id = ?').run(targetId);
+            db.prepare('DELETE FROM Messages WHERE sender_id = ?').run(targetId);
+            if (linkedGuest) {
+              db.prepare('DELETE FROM Reviews WHERE guest_id = ?').run(linkedGuest.id);
+              db.prepare('DELETE FROM Guests WHERE id = ?').run(linkedGuest.id);
+            }
+            db.prepare('DELETE FROM UserRoles WHERE user_id = ?').run(targetId);
+            db.prepare('DELETE FROM Users WHERE id = ?').run(targetId);
+          });
+        } catch {
+          return sendJson(res, 409, {
+            error: 'This user is linked to existing records and cannot be deleted — deactivate the account instead.',
+          });
+        }
+        logAudit(user.id, 'USER_DELETE', 'User', targetId, `Deleted ${existing.email}`);
         return sendJson(res, 200, { ok: true });
       }
 

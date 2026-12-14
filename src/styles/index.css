@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @import "./fonts.css";
 
+html {
+  scrollbar-gutter: stable;
+}
+
 @theme {
   --color-espresso: #241B13;
   --color-mocha: #5B4632;

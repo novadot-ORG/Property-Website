@@ -14,7 +14,7 @@ import {
 import { adminApi, getAdminToken, type SuperReservation } from '@/services/api/admin.api';
 import { PageHead } from '@/components/common/PageHead';
 import { Badge } from '@/components/ui/Badge';
-import { formatDateDdMmYyyy, todayDdMmYyyy } from '@/utils/date';
+import { formatDateDdMmYyyy, formatDateTimeDdMmYyyy, todayDdMmYyyy } from '@/utils/date';
 
 type OpsDashboardData = Awaited<ReturnType<typeof adminApi.getOpsDashboard>>;
 type OpsHousekeepingTask = Awaited<ReturnType<typeof adminApi.getOpsHousekeeping>>['tasks'][number];
@@ -93,6 +93,15 @@ export function OpsDashboardPage() {
   const pendingHousekeeping = housekeeping.filter((t) => t.status !== 'Room Ready');
   const openAlerts = alerts.filter((a) => a.status !== 'Resolved');
   const openMaintenance = maintenance.filter((m) => m.status !== 'Verified');
+  // The same fault must never repeat — collapse identical open requests to one entry.
+  const uniqueOpenMaintenance = Array.from(
+    new Map(
+      openMaintenance.map((m) => [
+        `${m.title}|${m.property_name}|${m.room_name ?? ''}|${m.assignee_name ?? ''}|${m.status}`,
+        m,
+      ])
+    ).values()
+  );
 
   const handleBookingStatus = async (booking: SuperReservation, nextStatus: string) => {
     setActingBookingId(booking.id);
@@ -100,7 +109,7 @@ export function OpsDashboardPage() {
       await adminApi.updateOpsReservationStatus(booking.id, nextStatus);
       setBanner(
         nextStatus === 'Checked-Out'
-          ? `Booking ${booking.id} checked out — turnover work pack created (villa clean, linen to laundry, essential kits, final inspection).`
+          ? `Booking ${booking.id} checked out — villa work pack auto-assigned to start 1 hour after checkout (linen strip & clothes wash, essential-kit change, cleaning, final inspection). Track it live in Housekeeping.`
           : `Booking ${booking.id} marked ${nextStatus}.`
       );
       setError(null);
@@ -162,7 +171,7 @@ export function OpsDashboardPage() {
     },
     {
       label: 'Maintenance Pending',
-      value: String(kpis.pendingMaintenance ?? openMaintenance.length),
+      value: String(uniqueOpenMaintenance.length),
       sub: `${kpis.brokenAppliances ?? 0} broken appliances`,
       icon: Wrench,
       href: undefined,
@@ -302,6 +311,7 @@ export function OpsDashboardPage() {
                       <p className="truncate text-xs text-[#5B4632]">
                         {task.property_name} · {task.room_name}
                         {task.assignee_name ? ` · ${task.assignee_name}` : ''}
+                        {task.due_date ? ` · Due ${formatDateTimeDdMmYyyy(task.due_date)}` : ''}
                       </p>
                     </div>
                     <Badge tone="charcoal">{task.status}</Badge>
@@ -368,12 +378,12 @@ export function OpsDashboardPage() {
           </section>
 
           <section className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
-            <h2 className="font-editorial text-2xl text-[#241B13]">Maintenance ({openMaintenance.length} open)</h2>
+            <h2 className="font-editorial text-2xl text-[#241B13]">Maintenance ({uniqueOpenMaintenance.length} open)</h2>
             <div className="mt-4 space-y-2.5">
-              {openMaintenance.length === 0 ? (
+              {uniqueOpenMaintenance.length === 0 ? (
                 <p className="text-xs text-emerald-800">No open maintenance requests.</p>
               ) : (
-                openMaintenance.slice(0, 5).map((m) => (
+                uniqueOpenMaintenance.slice(0, 5).map((m) => (
                   <div key={m.id} className="flex items-center justify-between gap-3 rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-4 py-3">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-[#241B13]">{m.title}</p>

@@ -190,8 +190,9 @@ export function OpsHousekeepingPage() {
             </p>
             <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Housekeeping</h1>
             <p className="mt-1 text-xs text-[#5B4632]">
-              {pendingCount} task(s) pending · {readyCount} room(s) marked Room Ready. A completed checklist is
-              required before a room can be marked Room Ready.
+              {pendingCount} task(s) pending · {readyCount} room(s) marked Room Ready. Post-checkout work
+              (clothes-wash dispatch, essential-kit change, cleaning, final inspection) is auto-assigned to start
+              1 hour after checkout. A completed checklist is required before a room can be marked Room Ready.
             </p>
           </div>
           <button

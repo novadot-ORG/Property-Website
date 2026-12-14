@@ -47,8 +47,8 @@ export function HomePage() {
       {/* 1. Full-Screen Cinematic Hero */}
       <section className="relative flex min-h-[88vh] items-end overflow-hidden bg-[#18271D] text-[#F5F0E7]">
         <img
-          src="/images/hero/sunlit-courtyard-villa-oasis-1600.jpg"
-          srcSet="/images/hero/sunlit-courtyard-villa-oasis-800.jpg 800w, /images/hero/sunlit-courtyard-villa-oasis-1200.jpg 1200w, /images/hero/sunlit-courtyard-villa-oasis-1600.jpg 1600w"
+          src="/images/hero/Twilight Villa by the Infinity Pool.png"
+          srcSet="//hero/imagesTwilight Villa by the Infinity P800.jpg 800w, /images/hero/sunlit-courtyard-villa-oasis-1200.jpg 1200w, /images/hero/sunlit-courtyard-villa-oasis-1600.jpg 1600w"
           sizes="100vw"
           fetchPriority="high"
           loading="eager"
@@ -68,8 +68,8 @@ export function HomePage() {
 
         <div className="absolute inset-x-0 top-0 z-10">
           <div className="mx-auto w-full max-w-7xl px-4 pt-20 sm:px-6 sm:pt-24 lg:px-8">
-            <p className="inline-block rounded-2xl border border-[#D5B77A]/40 bg-[#18271D]/55 px-5 py-2.5 font-sans text-sm font-bold tracking-[0.22em] uppercase text-[#EAD9AE] shadow-[0_14px_34px_-14px_rgba(24,39,29,0.65)] backdrop-blur-md sm:rounded-full sm:text-base">
-              United Kingdom · Private Collection of {BRAND.collectionSize} Residences
+            <p className="inline-block max-w-full rounded-full border border-[#D5B77A]/60 bg-[#18271D]/60 px-6 py-3 text-center font-sans text-xs font-bold tracking-[0.18em] uppercase text-[#EAD9AE] shadow-[inset_0_1px_0_rgba(251,232,172,0.35),0_14px_34px_-14px_rgba(24,39,29,0.65)] backdrop-blur-md ring-1 ring-inset ring-[#FBE8AC]/20 sm:text-base sm:tracking-[0.22em]">
+              Private Collection of {BRAND.collectionSize} Residences · United Kingdom
             </p>
           </div>
         </div>

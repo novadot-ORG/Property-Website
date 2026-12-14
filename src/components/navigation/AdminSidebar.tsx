@@ -3,14 +3,12 @@ import { Link, useLocation } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowUpRight,
-  BarChart3,
   BedDouble,
   Boxes,
   Building2,
   CalendarDays,
   ClipboardCheck,
   Home,
-  KeyRound,
   LayoutDashboard,
   LogOut,
   Megaphone,
@@ -24,7 +22,6 @@ import {
   Star,
   UserPlus,
   Users,
-  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
@@ -74,7 +71,6 @@ function buildMenuGroups(scope: AdminScope): SidebarGroupDef[] {
           },
           { id: 'super-users', label: 'Users & Permissions', to: '/admin/super?tab=users', icon: Users },
           { id: 'super-finance', label: 'Finance', to: '/admin/super/finance', icon: PoundSterling },
-          { id: 'super-analytics', label: 'Analytics', to: '/admin/super/analytics', icon: BarChart3 },
         ],
       },
       {
@@ -105,7 +101,6 @@ function buildMenuGroups(scope: AdminScope): SidebarGroupDef[] {
         label: 'System',
         items: [
           { id: 'super-audit', label: 'Audit Logs', to: '/admin/super?tab=audit', icon: ShieldCheck },
-          { id: 'super-roles', label: 'Roles & Permissions', to: '/admin/super/roles', icon: KeyRound },
           { id: 'super-settings', label: 'Settings', to: '/admin/super/settings', icon: Settings },
         ],
       },
@@ -123,19 +118,11 @@ function buildMenuGroups(scope: AdminScope): SidebarGroupDef[] {
           icon: CalendarDays,
           badgeKey: 'bookings',
         },
-        { id: 'ops-guests', label: 'Guests', to: '/admin/operations/guests', icon: Users },
-        { id: 'ops-rooms', label: 'Villa & Rooms', to: '/admin/operations/rooms', icon: BedDouble },
         {
           id: 'ops-housekeeping',
           label: 'Housekeeping',
           to: '/admin/operations/housekeeping',
           icon: ClipboardCheck,
-        },
-        {
-          id: 'ops-maintenance',
-          label: 'Maintenance',
-          to: '/admin/operations/maintenance',
-          icon: Wrench,
         },
         { id: 'ops-laundry', label: 'Laundry', to: '/admin/operations/laundry', icon: Shirt },
         { id: 'ops-inventory', label: 'Inventory', to: '/admin/operations/inventory', icon: Boxes },
@@ -164,7 +151,6 @@ function buildQuickActions(scope: AdminScope): QuickActionDef[] {
   return [
     { label: 'New Checklist Task', to: '/admin/operations?tab=my-villa&action=new-task', icon: ClipboardCheck },
     { label: 'New Room', to: '/admin/operations/rooms?action=new-room', icon: BedDouble },
-    { label: 'New Maintenance Request', to: '/admin/operations/maintenance?action=new-request', icon: Wrench },
     { label: 'New Laundry Record', to: '/admin/operations/laundry?action=new-record', icon: Shirt },
     { label: 'View Bookings', to: '/admin/operations/bookings', icon: CalendarDays },
     { label: 'View Alerts', to: '/admin/operations?tab=alerts', icon: AlertTriangle },

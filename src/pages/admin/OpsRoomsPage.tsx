@@ -349,7 +349,6 @@ export function OpsRoomsPage() {
                   <thead>
                     <tr className="border-b border-[#EAE0D0] text-[11px] uppercase tracking-wider text-[#5B4632]">
                       <th className="py-3 pr-4">Room</th>
-                      <th className="py-3 pr-4">Max Guests</th>
                       <th className="py-3 pr-4">Cleaning</th>
                       <th className="py-3 pr-4">Inventory</th>
                       <th className="py-3 pr-4">Maintenance</th>
@@ -364,7 +363,6 @@ export function OpsRoomsPage() {
                           <p className="font-medium text-[#241B13]">{room.name}</p>
                           <p className="text-xs text-[#5B4632]">{room.room_type}</p>
                         </td>
-                        <td className="py-3 pr-4 text-[#5B4632]">{room.max_occupancy}</td>
                         <td className="py-3 pr-4">
                           <select
                             value={room.cleaning_status}

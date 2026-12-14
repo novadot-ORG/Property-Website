@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, RefreshCw } from 'lucide-react';
 import { adminApi, getAdminToken, type SuperAnalyticsData, type SuperReservation } from '@/services/api/admin.api';
 import { formatCurrencyGbp } from '@/utils/format';
-import { formatDateDdMmYyyy, todayDdMmYyyy } from '@/utils/date';
+import { formatDateDdMmYyyy, formatDateTimeDdMmYyyy, todayDdMmYyyy } from '@/utils/date';
 import { PageHead } from '@/components/common/PageHead';
 import { Badge } from '@/components/ui/Badge';
 
@@ -266,6 +266,87 @@ export function SuperDashboardPage() {
                       {a.description}
                       {a.shortage_or_fault ? ` (${a.shortage_or_fault})` : ''}
                     </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="font-editorial text-2xl text-[#241B13]">
+                Villa Work In Progress ({kpis.pendingHousekeeping})
+              </h2>
+              <Link to="/admin/operations/housekeeping" className="inline-flex items-center gap-1 text-xs font-medium uppercase tracking-wider text-[#9A5A17] hover:text-[#241B13]">
+                Housekeeping <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+            <p className="mt-1 text-xs text-[#5B4632]">
+              Post-checkout jobs (linen strip &amp; clothes wash, essential-kit change, cleaning, final inspection)
+              start automatically 1 hour after checkout.
+            </p>
+            <div className="mt-4 space-y-2.5">
+              {dashboard.housekeepingTasks.length === 0 ? (
+                <p className="text-xs text-emerald-800">No villa work currently in progress.</p>
+              ) : (
+                dashboard.housekeepingTasks.map((task) => (
+                  <div key={task.id} className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EF] px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm font-medium text-[#241B13]">{task.task_type}</p>
+                      <span
+                        className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider ${
+                          task.status === 'Room Ready'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : task.status === 'Pending'
+                              ? 'border-amber-200 bg-amber-50 text-amber-800'
+                              : 'border-[#C6A46A]/60 bg-[#F7F5EF] text-[#5B4632]'
+                        }`}
+                      >
+                        {task.status}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#5B4632]">
+                      {task.property_name}
+                      {task.room_name ? ` · ${task.room_name}` : ''}
+                      {task.assigned_name ? ` · ${task.assigned_name}` : ''}
+                      {task.due_date ? ` · Due ${formatDateTimeDdMmYyyy(task.due_date)}` : ''}
+                    </p>
+                    {task.inspection_status && (
+                      <p className="mt-1 text-[11px] font-medium text-[#5B4632]">
+                        Inspection: {task.inspection_status}
+                        {task.inspection_notes ? ` — ${task.inspection_notes}` : ''}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="font-editorial text-2xl text-[#241B13]">
+                Laundry In Progress ({kpis.laundryActive})
+              </h2>
+              <Link to="/admin/operations/laundry" className="inline-flex items-center gap-1 text-xs font-medium uppercase tracking-wider text-[#9A5A17] hover:text-[#241B13]">
+                Laundry <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+            <div className="mt-4 space-y-2.5">
+              {dashboard.laundryRecords.length === 0 ? (
+                <p className="text-xs text-emerald-800">No laundry currently in progress.</p>
+              ) : (
+                dashboard.laundryRecords.map((record) => (
+                  <div key={record.id} className="flex items-center justify-between gap-3 rounded-xl border border-[#EAE0D0] bg-[#FAF6EF] px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-[#241B13]">
+                        {record.item_name} × {record.quantity}
+                      </p>
+                      <p className="truncate text-xs text-[#5B4632]">{record.property_name}</p>
+                    </div>
+                    <Badge tone={record.stage === 'Damaged' || record.stage === 'Missing' ? 'gold' : 'charcoal'}>
+                      {record.stage}
+                    </Badge>
                   </div>
                 ))
               )}

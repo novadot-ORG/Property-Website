@@ -144,7 +144,7 @@ export function SuperVillaDetailPage() {
     );
   }
 
-  const { property, rooms, bookings, alerts, housekeepingTasks, stats } = detail;
+  const { property, rooms, bookings, alerts, housekeepingTasks, laundryRecords, stats } = detail;
 
   return (
     <div className="bg-[#FAF6EE] py-10">
@@ -284,7 +284,6 @@ export function SuperVillaDetailPage() {
                   <tr className="border-b border-[#EAE0D0] text-[11px] uppercase tracking-wider text-[#5B4632]">
                     <th className="py-3 pr-4">Room</th>
                     <th className="py-3 pr-4">Type</th>
-                    <th className="py-3 pr-4">Max Guests</th>
                     <th className="py-3 pr-4">Cleaning</th>
                     <th className="py-3 pr-4">Inventory</th>
                     <th className="py-3 pr-4">Maintenance</th>
@@ -297,7 +296,6 @@ export function SuperVillaDetailPage() {
                     <tr key={room.id} className="hover:bg-[#FAF6EE]/60">
                       <td className="py-3 pr-4 font-medium text-[#241B13]">{room.name}</td>
                       <td className="py-3 pr-4 text-[#5B4632]">{room.room_type}</td>
-                      <td className="py-3 pr-4 text-[#5B4632]">{room.max_occupancy}</td>
                       <td className="py-3 pr-4">
                         <span className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider ${pillClass(room.cleaning_status, ['Room Ready', 'Approved'])}`}>
                           {room.cleaning_status}
@@ -431,11 +429,40 @@ export function SuperVillaDetailPage() {
                         <span className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider ${pillClass(task.status, ['Room Ready', 'Approved'])}`}>
                           {task.status}
                         </span>
+                        {task.inspection_status && (
+                          <span className="mt-1 block text-[11px] font-medium text-[#5B4632]">
+                            Inspection: {task.inspection_status}
+                            {task.inspection_notes ? ` — ${task.inspection_notes}` : ''}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </SectionCard>
+
+        {/* Laundry */}
+        <SectionCard title="Laundry Records" count={laundryRecords.length}>
+          {laundryRecords.length === 0 ? (
+            <p className="text-xs text-[#5B4632]">No laundry records for this villa.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {laundryRecords.map((record) => (
+                <div key={record.id} className="flex items-center justify-between gap-3 rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-[#241B13]">
+                      {record.item_name} × {record.quantity}
+                    </p>
+                    <p className="truncate text-xs text-[#5B4632]">
+                      {record.updated_at ? formatDateTimeDdMmYyyy(record.updated_at) : '—'}
+                    </p>
+                  </div>
+                  <Badge tone="charcoal">{record.stage}</Badge>
+                </div>
+              ))}
             </div>
           )}
         </SectionCard>

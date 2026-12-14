@@ -520,11 +520,6 @@ export function OperationsAdminPage() {
           );
           return (
             <div className="mt-6 space-y-6">
-              <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-                <strong className="font-semibold">Local workspace (this browser only).</strong> Checklist, stock and
-                laundry edits here are stored only in this browser. For shared live data use the sidebar pages:
-                Rooms, Housekeeping, Maintenance, Laundry and Inventory.
-              </div>
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-5">
                 <div>
                   <p className="text-xs font-medium uppercase tracking-wider text-[#9A5A17]">

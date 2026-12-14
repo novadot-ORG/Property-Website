@@ -42,17 +42,8 @@ const OpsDashboardPage = lazy(() =>
 const OpsBookingsPage = lazy(() =>
   import('@/pages/admin/OpsBookingsPage').then((m) => ({ default: m.OpsBookingsPage }))
 );
-const OpsRoomsPage = lazy(() =>
-  import('@/pages/admin/OpsRoomsPage').then((m) => ({ default: m.OpsRoomsPage }))
-);
 const OpsHousekeepingPage = lazy(() =>
   import('@/pages/admin/OpsHousekeepingPage').then((m) => ({ default: m.OpsHousekeepingPage }))
-);
-const OpsMaintenancePage = lazy(() =>
-  import('@/pages/admin/OpsMaintenancePage').then((m) => ({ default: m.OpsMaintenancePage }))
-);
-const OpsGuestsPage = lazy(() =>
-  import('@/pages/admin/OpsGuestsPage').then((m) => ({ default: m.OpsGuestsPage }))
 );
 const OpsLaundryPage = lazy(() =>
   import('@/pages/admin/OpsLaundryPage').then((m) => ({ default: m.OpsLaundryPage }))
@@ -66,14 +57,8 @@ const OpsFinancePage = lazy(() =>
 const OpsGuestServicesPage = lazy(() =>
   import('@/pages/admin/OpsGuestServicesPage').then((m) => ({ default: m.OpsGuestServicesPage }))
 );
-const SuperAnalyticsPage = lazy(() =>
-  import('@/pages/admin/SuperAnalyticsPage').then((m) => ({ default: m.SuperAnalyticsPage }))
-);
 const SuperCmsPage = lazy(() =>
   import('@/pages/admin/SuperCmsPage').then((m) => ({ default: m.SuperCmsPage }))
-);
-const SuperRolesPage = lazy(() =>
-  import('@/pages/admin/SuperRolesPage').then((m) => ({ default: m.SuperRolesPage }))
 );
 const SettingsPage = lazy(() =>
   import('@/pages/admin/SettingsPage').then((m) => ({ default: m.SettingsPage }))
@@ -110,10 +95,7 @@ export const router = createBrowserRouter([
       { path: '/admin/operations', element: withSuspense(<OperationsAdminPage />) },
       { path: '/admin/operations/dashboard', element: withSuspense(<OpsDashboardPage />) },
       { path: '/admin/operations/bookings', element: withSuspense(<OpsBookingsPage />) },
-      { path: '/admin/operations/rooms', element: withSuspense(<OpsRoomsPage />) },
       { path: '/admin/operations/housekeeping', element: withSuspense(<OpsHousekeepingPage />) },
-      { path: '/admin/operations/maintenance', element: withSuspense(<OpsMaintenancePage />) },
-      { path: '/admin/operations/guests', element: withSuspense(<OpsGuestsPage />) },
       { path: '/admin/operations/laundry', element: withSuspense(<OpsLaundryPage />) },
       { path: '/admin/operations/inventory', element: withSuspense(<OpsInventoryPage />) },
       { path: '/admin/operations/finance', element: withSuspense(<OpsFinancePage />) },
@@ -122,9 +104,7 @@ export const router = createBrowserRouter([
       { path: '/admin/super', element: withSuspense(<SuperAdminPage />) },
       { path: ROUTES.admin.propertyDetail(), element: withSuspense(<SuperVillaDetailPage />) },
       { path: '/admin/super/finance', element: withSuspense(<OpsFinancePage />) },
-      { path: '/admin/super/analytics', element: withSuspense(<SuperAnalyticsPage />) },
       { path: '/admin/super/cms', element: withSuspense(<SuperCmsPage />) },
-      { path: '/admin/super/roles', element: withSuspense(<SuperRolesPage />) },
       { path: '/admin/super/settings', element: withSuspense(<SettingsPage />) },
       { path: '/admin/super/dashboard', element: withSuspense(<SuperDashboardPage />) },
     ],

@@ -391,6 +391,8 @@ export const adminApi = {
         staffCount: number;
         totalBookings: number;
         upcomingBookings: number;
+        pendingHousekeeping: number;
+        laundryActive: number;
       };
       properties: Array<{
         id: string;
@@ -429,6 +431,27 @@ export const adminApi = {
         details: string;
         created_at: string;
       }>;
+      housekeepingTasks: Array<{
+        id: string;
+        property_name: string;
+        room_name: string | null;
+        task_type: string;
+        status: string;
+        assigned_name: string | null;
+        checklist_completed: number;
+        inspection_status?: string | null;
+        inspection_notes?: string | null;
+        due_date: string | null;
+        created_at?: string;
+      }>;
+      laundryRecords: Array<{
+        id: string;
+        property_name: string;
+        item_name: string;
+        quantity: number;
+        stage: string;
+        updated_at?: string;
+      }>;
     }>('/super/dashboard'),
   updateSuperProperty: (id: string, payload: { nightly_rate_gbp?: number; status?: string }) =>
     request<{ ok: true }>(`/super/properties/${id}`, {
@@ -466,6 +489,10 @@ export const adminApi = {
     request<{ ok: true }>(`/super/users/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  deleteSuperUser: (id: string) =>
+    request<{ ok: true }>(`/super/users/${id}`, {
+      method: 'DELETE',
     }),
   getSuperRoles: () => request<{ roles: SuperRole[] }>('/super/roles'),
 
@@ -692,6 +719,8 @@ export interface SuperHousekeepingTask {
   status: string;
   assigned_name: string | null;
   checklist_completed: number;
+  inspection_status?: string | null;
+  inspection_notes?: string | null;
   due_date: string | null;
   created_at?: string;
 }
@@ -720,6 +749,13 @@ export interface SuperPropertyDetail {
   bookings: SuperReservation[];
   alerts: SuperPropertyAlert[];
   housekeepingTasks: SuperHousekeepingTask[];
+  laundryRecords: Array<{
+    id: string;
+    item_name: string;
+    quantity: number;
+    stage: string;
+    updated_at?: string;
+  }>;
   stats: {
     totalBookings: number;
     upcomingBookings: number;

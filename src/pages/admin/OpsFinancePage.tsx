@@ -7,7 +7,15 @@ import {
   getAdminToken,
   type OpsFinanceData,
   type OpsReportKind,
+  type SuperAnalyticsData,
 } from '@/services/api/admin.api';
+
+function monthLabel(monthKey: string): string {
+  const [year, month] = monthKey.split('-');
+  const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const index = Number(month) - 1;
+  return `${names[index] ?? month} ${year?.slice(2) ?? ''}`;
+}
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy } from '@/utils/date';
 import { PageHead } from '@/components/common/PageHead';
@@ -31,6 +39,7 @@ const REPORTS: Array<{ kind: OpsReportKind; label: string; description: string }
 export function OpsFinancePage() {
   const navigate = useNavigate();
   const [finance, setFinance] = useState<OpsFinanceData | null>(null);
+  const [analytics, setAnalytics] = useState<SuperAnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
@@ -60,6 +69,9 @@ export function OpsFinancePage() {
         }
         try {
           await loadFinance();
+          if (res.user.roles.some((r) => r.scope === 'super')) {
+            adminApi.getSuperAnalytics().then((a) => { if (!cancelled) setAnalytics(a); }).catch(() => {});
+          }
         } catch (err) {
           if (!cancelled) setError(err instanceof Error ? err.message : 'Unable to load finance data.');
         }
@@ -341,6 +353,106 @@ export function OpsFinancePage() {
             ))}
           </div>
         </section>
+
+        {analytics && (() => {
+          const { revenueByMonth, bySource, byProperty, byStatus } = analytics;
+          const maxMonthRevenue = Math.max(1, ...revenueByMonth.map((m) => m.revenueGbp));
+          const maxSourceRevenue = Math.max(1, ...bySource.map((s) => s.revenueGbp));
+          const maxPropertyRevenue = Math.max(1, ...byProperty.map((p) => p.revenueGbp));
+          return (
+            <>
+              <div className="grid gap-6 lg:grid-cols-2">
+                <section className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
+                  <h2 className="font-editorial text-2xl text-[#241B13]">Revenue by Month</h2>
+                  <p className="text-xs text-[#5B4632]">By check-in month, last 6 months (excl. cancelled)</p>
+                  <div className="mt-6 flex h-48 items-end gap-3">
+                    {revenueByMonth.map((row) => (
+                      <div key={row.month} className="flex min-w-0 flex-1 flex-col items-center gap-2">
+                        <span className="text-[11px] font-medium whitespace-nowrap text-[#241B13]">
+                          {row.revenueGbp > 0 ? formatCurrencyGbp(row.revenueGbp) : '£0'}
+                        </span>
+                        <div
+                          className="w-full max-w-14 rounded-t-lg bg-[#A85E1A] transition-all"
+                          style={{ height: `${Math.max(3, (row.revenueGbp / maxMonthRevenue) * 100)}%` }}
+                          title={`${row.month}: ${formatCurrencyGbp(row.revenueGbp)}`}
+                        />
+                        <span className="text-[11px] whitespace-nowrap text-[#5B4632]">{monthLabel(row.month)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
+                  <h2 className="font-editorial text-2xl text-[#241B13]">Bookings by Status</h2>
+                  <div className="mt-4 space-y-2.5">
+                    {byStatus.length === 0 ? (
+                      <p className="text-xs text-[#5B4632]">No bookings recorded yet.</p>
+                    ) : (
+                      byStatus.map((row) => (
+                        <div key={row.status} className="flex items-center justify-between rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-4 py-3">
+                          <span className="text-sm font-medium text-[#241B13]">{row.status}</span>
+                          <span className="font-editorial text-xl text-[#241B13]">{row.count}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <h3 className="mt-6 font-editorial text-xl text-[#241B13]">Revenue by Source</h3>
+                  <div className="mt-3 space-y-3">
+                    {bySource.length === 0 ? (
+                      <p className="text-xs text-[#5B4632]">No active bookings yet.</p>
+                    ) : (
+                      bySource.map((row) => (
+                        <div key={row.source}>
+                          <div className="flex items-baseline justify-between text-xs">
+                            <span className="font-medium text-[#241B13]">
+                              {row.source} <span className="text-[#5B4632]">· {row.bookings} booking(s)</span>
+                            </span>
+                            <span className="font-semibold text-[#241B13]">{formatCurrencyGbp(row.revenueGbp)}</span>
+                          </div>
+                          <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-[#EAE0D0]">
+                            <div
+                              className="h-full rounded-full bg-[#5B4632]"
+                              style={{ width: `${Math.max(2, (row.revenueGbp / maxSourceRevenue) * 100)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </section>
+              </div>
+
+              <section className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
+                <h2 className="font-editorial text-2xl text-[#241B13]">Revenue by Villa</h2>
+                {byProperty.length === 0 ? (
+                  <p className="mt-4 text-xs text-[#5B4632]">No bookings recorded yet.</p>
+                ) : (
+                  <div className="mt-4 space-y-3">
+                    {byProperty.map((row) => (
+                      <div key={row.property_id}>
+                        <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                          <span className="font-medium text-[#241B13]">
+                            {row.property_name}{' '}
+                            <span className="text-[#5B4632]">
+                              · {row.bookings} booking(s) · {row.upcoming} upcoming
+                            </span>
+                          </span>
+                          <span className="font-semibold text-[#241B13]">{formatCurrencyGbp(row.revenueGbp)}</span>
+                        </div>
+                        <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-[#EAE0D0]">
+                          <div
+                            className="h-full rounded-full bg-[#A85E1A]"
+                            style={{ width: `${Math.max(2, (row.revenueGbp / maxPropertyRevenue) * 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
+          );
+        })()}
       </div>
     </div>
   );

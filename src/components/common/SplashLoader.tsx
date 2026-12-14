@@ -30,7 +30,12 @@ export function SplashLoader() {
     document.body.style.overflow = 'hidden';
 
     const fadeTimer = window.setTimeout(() => setLeaving(true), fadeAt);
-    const doneTimer = window.setTimeout(() => setDone(true), doneAt);
+    const doneTimer = window.setTimeout(() => {
+      // Release the scroll lock as the loader finishes (cleanup alone never
+      // runs because this component stays mounted and simply returns null).
+      document.body.style.overflow = previousOverflow;
+      setDone(true);
+    }, doneAt);
 
     return () => {
       window.clearTimeout(fadeTimer);

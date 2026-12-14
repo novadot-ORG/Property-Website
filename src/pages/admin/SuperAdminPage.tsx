@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronRight, Plus, Search, ShieldAlert, Trash2 } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
@@ -67,6 +67,8 @@ export function SuperAdminPage() {
     role_id: '',
   });
   const [newUserError, setNewUserError] = useState<string | null>(null);
+  const userEditRef = useRef<HTMLDivElement>(null);
+  const [expandedVillaKey, setExpandedVillaKey] = useState<string | null>(null);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [userEditDraft, setUserEditDraft] = useState({
     full_name: '',
@@ -77,6 +79,7 @@ export function SuperAdminPage() {
   });
   const [userEditError, setUserEditError] = useState<string | null>(null);
   const [confirmingDeactivateUserId, setConfirmingDeactivateUserId] = useState<string | null>(null);
+  const [confirmingDeleteUserId, setConfirmingDeleteUserId] = useState<string | null>(null);
   const [showAddBooking, setShowAddBooking] = useState(false);
   const [newBookingDraft, setNewBookingDraft] = useState({
     property_id: '',
@@ -286,6 +289,7 @@ export function SuperAdminPage() {
   const startEditUser = (target: SuperUser) => {
     setEditingUserId(target.id);
     setConfirmingDeactivateUserId(null);
+    setConfirmingDeleteUserId(null);
     setUserEditError(null);
     setUserEditDraft({
       full_name: target.full_name,
@@ -293,6 +297,9 @@ export function SuperAdminPage() {
       department: target.department ?? '',
       role_id: target.role_ids[0] ?? '',
       password: '',
+    });
+    window.requestAnimationFrame(() => {
+      userEditRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
   };
 
@@ -343,6 +350,19 @@ export function SuperAdminPage() {
       );
     } catch (err) {
       showActionError(err, 'Failed to update user status.');
+    }
+  };
+
+  const handleDeleteUser = async (target: SuperUser) => {
+    try {
+      await adminApi.deleteSuperUser(target.id);
+      setConfirmingDeleteUserId(null);
+      setConfirmingDeactivateUserId(null);
+      await loadUsers();
+      await loadSuper();
+      showSuccess(`User deleted: ${target.full_name} (${target.email}) has been permanently removed.`);
+    } catch (err) {
+      showActionError(err, 'Failed to delete user.');
     }
   };
 
@@ -812,7 +832,7 @@ export function SuperAdminPage() {
             )}
 
             {editingUserId && (
-              <div className="mt-4 rounded-xl border border-[#C8792C]/50 bg-[#FAF6EE] p-4">
+              <div ref={userEditRef} className="mt-4 rounded-xl border border-[#C8792C]/50 bg-[#FAF6EE] p-4">
                 <p className="text-xs font-medium uppercase tracking-wider text-[#9A5A17]">Editing User</p>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <label className="text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">
@@ -978,7 +998,9 @@ export function SuperAdminPage() {
                           </button>
                           {u.id === user.id ? (
                             <Badge tone="gold">You</Badge>
-                          ) : u.is_active ? (
+                          ) : (
+                            <>
+                              {u.is_active ? (
                             confirmingDeactivateUserId === u.id ? (
                               <>
                                 <span className="text-[10px] font-medium uppercase tracking-wider text-red-700">
@@ -1002,7 +1024,10 @@ export function SuperAdminPage() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => setConfirmingDeactivateUserId(u.id)}
+                                onClick={() => {
+                                  setConfirmingDeactivateUserId(u.id);
+                                  setConfirmingDeleteUserId(null);
+                                }}
                                 className="rounded-lg border border-red-300 bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:bg-red-50"
                               >
                                 Deactivate
@@ -1016,6 +1041,40 @@ export function SuperAdminPage() {
                             >
                               Activate
                             </button>
+                              )}
+                              {confirmingDeleteUserId === u.id ? (
+                                <>
+                                  <span className="text-[10px] font-medium uppercase tracking-wider text-red-700">
+                                    Delete?
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteUser(u)}
+                                    className="rounded-lg bg-red-700 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white hover:bg-red-800"
+                                  >
+                                    Yes, Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmingDeleteUserId(null)}
+                                    className="rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                                  >
+                                    Keep
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmingDeleteUserId(u.id);
+                                    setConfirmingDeactivateUserId(null);
+                                  }}
+                                  className="rounded-lg border border-red-300 bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:bg-red-50"
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </>
                           )}
                         </div>
                       </td>
@@ -1027,8 +1086,9 @@ export function SuperAdminPage() {
               </table>
             </div>
             <p className="mt-4 text-[11px] text-[#5B4632]">
-              Deactivated users cannot sign in. Accounts are deactivated rather than deleted so audit history is
-              preserved.
+              Deactivated users cannot sign in. Deleting permanently removes an account — users with booking
+              history or open assigned work are protected and must be deactivated instead, so past stays and
+              audit history stay preserved.
             </p>
           </section>
         )}
@@ -1521,34 +1581,6 @@ export function SuperAdminPage() {
               return { person, villa, total, done, pct, pending: total - done };
             })
           );
-          const staffRows = caretakers
-            .map((person) => {
-              const total = person.assignedVillas.reduce((sum, v) => sum + v.checklist.length, 0);
-              const done = person.assignedVillas.reduce(
-                (sum, v) => sum + v.checklist.filter((c) => c.done).length,
-                0
-              );
-              const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-              const onTime = person.assignedVillas.length
-                ? Math.round(
-                    person.assignedVillas.reduce((sum, v) => sum + v.onTimeRatePct, 0) /
-                      person.assignedVillas.length
-                  )
-                : 0;
-              const commission = person.assignedVillas.reduce((sum, v) => sum + v.earnedCommissionGbp, 0);
-              return {
-                person,
-                villaCount: person.assignedVillas.length,
-                villaNames: person.assignedVillas.map((v) => v.name).join(', '),
-                total,
-                done,
-                pct,
-                pending: total - done,
-                onTime,
-                commission,
-              };
-            })
-            .sort((a, b) => a.pct - b.pct);
           const totals = {
             caretakers: caretakers.length,
             villas: villaRows.length,
@@ -1558,13 +1590,6 @@ export function SuperAdminPage() {
           };
           const overallPct =
             totals.tasksTotal > 0 ? Math.round((totals.tasksDone / totals.tasksTotal) * 100) : 0;
-          const pendingTasks = caretakers.flatMap((person) =>
-            person.assignedVillas.flatMap((villa) =>
-              villa.checklist
-                .filter((c) => !c.done)
-                .map((task) => ({ person, villa, task }))
-            )
-          );
           const laundryRows = caretakers.flatMap((person) =>
             person.assignedVillas.flatMap((villa) =>
               villa.stock
@@ -1601,11 +1626,6 @@ export function SuperAdminPage() {
                 Refresh Progress
               </button>
             </div>
-            <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-              <strong className="font-semibold">Local checklist data (this browser only).</strong> Live operational
-              work now runs on server data: Housekeeping, Maintenance, Laundry and Inventory in the sidebar. This
-              view remains for the caretaker workspace checklists until the cutover decision is made.
-            </div>
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               {[
@@ -1627,53 +1647,6 @@ export function SuperAdminPage() {
               ))}
             </div>
 
-            <h3 className="mt-6 font-editorial text-xl text-[#241B13]">Staff Performance</h3>
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-[#EAE0D0] text-[11px] uppercase tracking-wider text-[#5B4632]">
-                    <th className="py-3 pr-4">Caretaker</th>
-                    <th className="py-3 pr-4">Assigned Villas</th>
-                    <th className="py-3 pr-4">Task Progress</th>
-                    <th className="py-3 pr-4">Pending</th>
-                    <th className="py-3 pr-4">On-Time</th>
-                    <th className="py-3">Commission Earned</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EAE0D0]/60">
-                  {staffRows.map((row) => (
-                    <tr key={row.person.id} className="hover:bg-[#FAF6EE]/60">
-                      <td className="py-3 pr-4">
-                        <p className="font-medium text-[#241B13]">{row.person.name}</p>
-                        <p className="text-xs text-[#5B4632]">{row.person.id}</p>
-                      </td>
-                      <td className="max-w-56 py-3 pr-4 text-[#5B4632]">
-                        <p>{row.villaCount} villa(s)</p>
-                        <p className="truncate text-xs" title={row.villaNames}>
-                          {row.villaNames}
-                        </p>
-                      </td>
-                      <td className="py-3 pr-4">
-                        <div className="flex items-center gap-2">
-                          <span className="min-w-28 flex-1">{progressBar(row.pct)}</span>
-                          <span className="text-xs whitespace-nowrap text-[#5B4632]">
-                            {row.done}/{row.total} ({row.pct}%)
-                          </span>
-                        </div>
-                      </td>
-                      <td className={`py-3 pr-4 ${row.pending > 0 ? 'font-semibold text-red-700' : 'text-emerald-800'}`}>
-                        {row.pending}
-                      </td>
-                      <td className="py-3 pr-4 text-[#5B4632]">{row.onTime}%</td>
-                      <td className="py-3 font-medium whitespace-nowrap text-[#241B13]">
-                        {formatCurrencyGbp(row.commission)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
             <h3 className="mt-8 font-editorial text-xl text-[#241B13]">Villa Workload</h3>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -1690,73 +1663,83 @@ export function SuperAdminPage() {
                 <tbody className="divide-y divide-[#EAE0D0]/60">
                   {villaRows.map((row) => {
                     const status = workloadStatus(row.pct);
+                    const rowKey = `${row.person.id}-${row.villa.id}`;
+                    const isExpanded = expandedVillaKey === rowKey;
+                    const completedVillaTasks = row.villa.checklist.filter((t) => t.done);
+                    const pendingVillaTasks = row.villa.checklist.filter((t) => !t.done);
                     return (
-                      <tr key={`${row.person.id}-${row.villa.id}`} className="hover:bg-[#FAF6EE]/60">
-                        <td className="py-3 pr-4 font-medium text-[#241B13]">{row.villa.name}</td>
-                        <td className="py-3 pr-4 text-[#5B4632]">
-                          {row.person.name} ({row.person.id})
-                        </td>
-                        <td className="py-3 pr-4">
-                          <div className="flex items-center gap-2">
-                            <span className="min-w-28 flex-1">{progressBar(row.pct)}</span>
-                            <span className="text-xs whitespace-nowrap text-[#5B4632]">
-                              {row.done}/{row.total} ({row.pct}%)
+                      <Fragment key={rowKey}>
+                        <tr
+                          onClick={() => setExpandedVillaKey(isExpanded ? null : rowKey)}
+                          className="cursor-pointer transition-colors hover:bg-[#FAF6EE]/80"
+                        >
+                          <td className="py-3 pr-4 font-medium text-[#241B13]">{row.villa.name}</td>
+                          <td className="py-3 pr-4 text-[#5B4632]">
+                            {row.person.name} ({row.person.id})
+                          </td>
+                          <td className="py-3 pr-4">
+                            <div className="flex items-center gap-2">
+                              <span className="min-w-28 flex-1">{progressBar(row.pct)}</span>
+                              <span className="text-xs whitespace-nowrap text-[#5B4632]">
+                                {row.done}/{row.total} ({row.pct}%)
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-3 pr-4 text-[#5B4632]">{row.villa.onTimeRatePct}%</td>
+                          <td className="py-3 pr-4 font-medium whitespace-nowrap text-[#241B13]">
+                            {formatCurrencyGbp(row.villa.earnedCommissionGbp)}
+                          </td>
+                          <td className="py-3">
+                            <span
+                              className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider ${status.classes}`}
+                            >
+                              {status.label}
                             </span>
-                          </div>
-                        </td>
-                        <td className="py-3 pr-4 text-[#5B4632]">{row.villa.onTimeRatePct}%</td>
-                        <td className="py-3 pr-4 font-medium whitespace-nowrap text-[#241B13]">
-                          {formatCurrencyGbp(row.villa.earnedCommissionGbp)}
-                        </td>
-                        <td className="py-3">
-                          <span
-                            className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider ${status.classes}`}
-                          >
-                            {status.label}
-                          </span>
-                        </td>
-                      </tr>
+                          </td>
+                        </tr>
+                        {isExpanded && (
+                          <tr className="bg-[#FAF6EE]/70">
+                            <td colSpan={6} className="px-4 py-4">
+                              <div className="grid gap-4 md:grid-cols-2">
+                                <div className="rounded-xl border border-emerald-200 bg-white p-3">
+                                  <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-800">
+                                    Finished Work ({completedVillaTasks.length})
+                                  </p>
+                                  {completedVillaTasks.length === 0 ? (
+                                    <p className="mt-2 text-xs text-[#5B4632]">No completed tasks yet.</p>
+                                  ) : (
+                                    <ul className="mt-2 space-y-1.5 text-xs text-[#241B13]">
+                                      {completedVillaTasks.map((task) => (
+                                        <li key={task.id}>✓ {task.task}</li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                                <div className="rounded-xl border border-amber-200 bg-white p-3">
+                                  <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-900">
+                                    Pending Work ({pendingVillaTasks.length})
+                                  </p>
+                                  {pendingVillaTasks.length === 0 ? (
+                                    <p className="mt-2 text-xs text-emerald-800">All tasks completed.</p>
+                                  ) : (
+                                    <ul className="mt-2 space-y-1.5 text-xs text-[#241B13]">
+                                      {pendingVillaTasks.map((task) => (
+                                        <li key={task.id}>• {task.task}</li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     );
                   })}
                 </tbody>
               </table>
             </div>
 
-            <h3 className="mt-8 font-editorial text-xl text-[#241B13]">
-              Pending Tasks Queue ({pendingTasks.length})
-            </h3>
-            <div className="mt-3 overflow-x-auto">
-              {pendingTasks.length === 0 ? (
-                <p className="text-xs text-emerald-800">All caretaker tasks are complete.</p>
-              ) : (
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-[#EAE0D0] text-[11px] uppercase tracking-wider text-[#5B4632]">
-                      <th className="py-3 pr-4">Task</th>
-                      <th className="py-3 pr-4">Villa</th>
-                      <th className="py-3 pr-4">Caretaker</th>
-                      <th className="py-3">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#EAE0D0]/60">
-                    {pendingTasks.map(({ person, villa, task }) => (
-                      <tr key={`${person.id}-${villa.id}-${task.id}`} className="hover:bg-[#FAF6EE]/60">
-                        <td className="py-3 pr-4 font-medium text-[#241B13]">{task.task}</td>
-                        <td className="py-3 pr-4 text-[#5B4632]">{villa.name}</td>
-                        <td className="py-3 pr-4 text-[#5B4632]">
-                          {person.name} ({person.id})
-                        </td>
-                        <td className="py-3">
-                          <span className="inline-block rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-amber-800">
-                            {task.time === 'Pending' ? 'Pending' : task.time}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
 
             <h3 className="mt-8 font-editorial text-xl text-[#241B13]">Laundry Dispatch &amp; Return Schedule</h3>
             <div className="mt-3 overflow-x-auto">

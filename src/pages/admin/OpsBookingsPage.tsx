@@ -133,7 +133,7 @@ export function OpsBookingsPage() {
       setConfirmingCancelId(null);
       setBanner(
         nextStatus === 'Checked-Out'
-          ? `Booking ${booking.id} checked out — turnover work pack created (villa clean, linen to laundry, essential kits, final inspection).`
+          ? `Booking ${booking.id} checked out — villa work pack auto-assigned to start 1 hour after checkout (linen strip & clothes wash, essential-kit change, cleaning, final inspection). Track it live in Housekeeping.`
           : `Booking ${booking.id} marked ${nextStatus}.`
       );
       setError(null);
@@ -279,8 +279,9 @@ export function OpsBookingsPage() {
             </p>
             <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Reservations &amp; Arrivals Board</h1>
             <p className="mt-1 text-xs text-[#5B4632]">
-              Every website and admin booking, grouped by arrival status. Check guests in and out; check-out creates
-              the housekeeping turnover task.
+              Every website and admin booking, grouped by arrival status. Check guests in and out; check-out
+              auto-assigns the villa work pack to start 1 hour later (clothes wash, essential-kit change, cleaning,
+              final inspection) — track it live in Housekeeping.
             </p>
           </div>
           <button
