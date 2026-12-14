@@ -364,8 +364,9 @@ export function OpsLaundryPage() {
                     <th className="py-3 pr-4">Record</th>
                     <th className="py-3 pr-4">Item</th>
                     <th className="py-3 pr-4">Villa</th>
-                    <th className="py-3 pr-4">Quantity</th>
-                    <th className="py-3 pr-4">Updated</th>
+                    <th className="py-3 pr-4">Clothes</th>
+                    <th className="py-3 pr-4">Arrived Time</th>
+                    <th className="py-3 pr-4">Expected Time</th>
                     <th className="py-3">Stage</th>
                   </tr>
                 </thead>
@@ -375,9 +376,20 @@ export function OpsLaundryPage() {
                       <td className="py-3 pr-4 font-mono text-xs text-[#5B4632]">{record.id}</td>
                       <td className="py-3 pr-4 font-medium text-[#241B13]">{record.item_name}</td>
                       <td className="py-3 pr-4 text-[#5B4632]">{record.property_name}</td>
-                      <td className="py-3 pr-4 text-[#5B4632]">{record.quantity}</td>
+                      <td className="py-3 pr-4 font-medium text-[#5B4632]">{record.quantity} pcs</td>
                       <td className="py-3 pr-4 whitespace-nowrap text-xs text-[#5B4632]">
-                        {formatDateTimeDdMmYyyy(record.updated_at || record.created_at)}
+                        {formatDateTimeDdMmYyyy(record.created_at || record.updated_at)}
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap text-xs text-[#5B4632]">
+                        {record.stage === 'Ready'
+                          ? 'Ready now'
+                          : record.stage === 'Damaged' || record.stage === 'Missing'
+                            ? '—'
+                            : formatDateTimeDdMmYyyy(
+                                new Date(
+                                  new Date(record.created_at || record.updated_at).getTime() + 4 * 60 * 60 * 1000
+                                ).toISOString()
+                              )}
                       </td>
                       <td className="py-3">
                         <select

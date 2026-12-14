@@ -183,26 +183,6 @@ export function OpsHousekeepingPage() {
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Housekeeping — Operations" description="Housekeeping tasks across all villas" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0D0] pb-5">
-          <div>
-            <p className="flex items-center gap-2 text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">
-              <ClipboardCheck className="h-4 w-4" aria-hidden="true" /> Operations Admin
-            </p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Housekeeping</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">
-              {pendingCount} task(s) pending · {readyCount} room(s) marked Room Ready. Post-checkout work
-              (clothes-wash dispatch, essential-kit change, cleaning, final inspection) is auto-assigned to start
-              1 hour after checkout. A completed checklist is required before a room can be marked Room Ready.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => loadTasks().catch(() => {})}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#EAE0D0] bg-[#FFFFFF] px-3 py-2 text-xs font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
-          </button>
-        </div>
 
         {banner && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">

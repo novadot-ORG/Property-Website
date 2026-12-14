@@ -73,8 +73,15 @@ export function OperationsAdminPage() {
   const tab: OpsTab = OPS_TABS.includes(tabParam as OpsTab) ? (tabParam as OpsTab) : 'my-villa';
   const [villaProfile, setVillaProfile] = useState<CaretakerProfile>(() => loadCaretakerProfiles()[0]!);
   const [selectedVillaId, setSelectedVillaId] = useState<string>(
-    () => loadCaretakerProfiles()[0]!.assignedVillas[0]!.id
+    () => searchParams.get('villa') || loadCaretakerProfiles()[0]!.assignedVillas[0]!.id
   );
+
+  useEffect(() => {
+    const paramVilla = searchParams.get('villa');
+    if (paramVilla && paramVilla !== selectedVillaId) {
+      setSelectedVillaId(paramVilla);
+    }
+  }, [searchParams, selectedVillaId]);
   const [buyRequests, setBuyRequests] = useState<BuyRequest[]>(() => loadBuyRequests());
   const [buyingStockId, setBuyingStockId] = useState<string | null>(null);
   const [buyQty, setBuyQty] = useState('');
@@ -498,7 +505,7 @@ export function OperationsAdminPage() {
   return (
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Operations Admin" description="AUREVA Physical Villa Operations" />
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-8">
         {actionBanner && (
           <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
             {actionBanner}
@@ -528,35 +535,6 @@ export function OperationsAdminPage() {
                   <h2 className="font-editorial text-2xl text-[#241B13]">{activeVilla.name}</h2>
                   <p className="text-xs text-[#5B4632]">{activeVilla.location}</p>
                 </div>
-                {villaProfile.assignedVillas.length > 1 && (
-                  <select
-                    value={selectedVillaId}
-                    onChange={(e) => {
-                      setSelectedVillaId(e.target.value);
-                      setEditingStockId(null);
-                      setStockError(null);
-                      setBuyingStockId(null);
-                      setBuyError(null);
-                      setShowAddChecklist(false);
-                      setChecklistError(null);
-                      setShowAddStock(false);
-                      setAddStockError(null);
-                      setShowAddLaundry(false);
-                      setAddLaundryError(null);
-                      setEditingLaundryId(null);
-                      setConfirmingDeleteChecklistId(null);
-                      setConfirmingDeleteStockId(null);
-                      setConfirmingDeleteLaundryId(null);
-                    }}
-                    className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-3 py-2 text-xs font-medium text-[#241B13]"
-                  >
-                    {villaProfile.assignedVillas.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.name} ({v.id})
-                      </option>
-                    ))}
-                  </select>
-                )}
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
@@ -1169,7 +1147,7 @@ export function OperationsAdminPage() {
 
         {tab === 'alerts' && (
           <div className="mt-6 space-y-3">
-            {alerts.map((a) => (
+            {alerts.filter((a) => a.status !== 'Resolved').map((a) => (
               <div
                 key={a.id}
                 className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-5"

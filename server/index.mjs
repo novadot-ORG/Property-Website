@@ -1239,10 +1239,12 @@ const server = http.createServer(async (req, res) => {
           if (!po) throw new Error('NOT_FOUND');
           db.prepare('UPDATE PurchaseOrders SET status = ? WHERE id = ?').run(status, poId);
           if (status === 'Delayed') {
+            const item = db.prepare('SELECT name FROM InventoryItems WHERE id = ?').get(po.item_id);
+            const itemLabel = item ? `${item.name} × ${po.quantity}` : `${po.quantity} units`;
             db.prepare(
               `INSERT OR IGNORE INTO Alerts (id, property_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
                VALUES (?, 'VILLA-01', 'Procurement', ?, ?, 'Delayed Delivery', 'HIGH', 'usr-inv', 'Open', date('now'))`
-            ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, `po-delay:${poId}`, `Purchase Order ${poId} delivery delayed`);
+            ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, `po-delay:${poId}`, `Purchase Order ${poId} (${itemLabel}) delivery delayed`);
           } else if (status === 'Delivered') {
             db.prepare(
               "UPDATE InventoryStock SET quantity_available = quantity_available + ?, updated_at = datetime('now') WHERE item_id = ? AND location_id = 'LOC-WAREHOUSE'"
