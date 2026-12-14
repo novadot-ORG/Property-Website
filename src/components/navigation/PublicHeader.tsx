@@ -56,6 +56,11 @@ export function PublicHeader() {
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-[#D5B77A]/35 bg-[#18271D] text-[#F5F0E7] shadow-[0_12px_32px_-18px_rgba(24,39,29,0.65)] transition-colors duration-300">
+      <div className="border-b border-[#D5B77A]/25 bg-[#121E16] px-4 py-1.5 text-center text-[11px] font-medium tracking-[0.08em] text-[#EAD9AE] sm:text-xs">
+        <span className="font-semibold uppercase tracking-wider text-[#FBE8AC]">Stay Offers:</span>{' '}
+        5+ nights <strong className="font-semibold text-[#FBE8AC]">10% OFF</strong> · Direct booking savings{' '}
+        <strong className="font-semibold text-[#FBE8AC]">3% OFF</strong>
+      </div>
       <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
         <Link to={ROUTES.home}>
           <AurevaLogo />
@@ -86,9 +91,15 @@ export function PublicHeader() {
               to={ROUTES.guest.profile}
               aria-label={`View profile for ${guestSession.user.full_name}`}
               title={`${guestSession.user.full_name} (${guestSession.user.email})`}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#D5B77A] text-xs font-semibold text-[#18271D] transition-opacity hover:opacity-85"
+              className="flex items-center gap-2.5 rounded-full border border-[#D5B77A]/35 bg-[#F5F0E7]/5 py-1 pr-3.5 pl-1 transition-colors hover:border-[#D5B77A] hover:bg-[#F5F0E7]/10"
             >
-              {initialsOf(guestSession.user.full_name)}
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#D5B77A] text-xs font-semibold text-[#18271D]">
+                {initialsOf(guestSession.user.full_name)}
+              </span>
+              <span className="text-left leading-tight">
+                <span className="block text-xs font-medium text-[#F5F0E7]">{guestSession.user.full_name}</span>
+                <span className="block text-[10px] text-[#EAD9AE]/80">{guestSession.user.email}</span>
+              </span>
             </Link>
           ) : (
             <Link

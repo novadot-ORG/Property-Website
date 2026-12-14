@@ -186,6 +186,8 @@ export async function createGuestBooking(
     check_in_time?: string;
     check_out_time?: string;
     guests_count: number;
+    adults_count?: number;
+    children_count?: number;
   }
 ): Promise<{ ok: true; id: string }> {
   const response = await apiClient.post<{ ok: true; id: string }>('/guest/bookings', payload, guestHeaders(token));

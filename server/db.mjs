@@ -51,6 +51,12 @@ export function initDatabase() {
   if (!reservationColumns.includes('check_out_time')) {
     db.exec('ALTER TABLE Reservations ADD COLUMN check_out_time TEXT');
   }
+  if (!reservationColumns.includes('adults_count')) {
+    db.exec('ALTER TABLE Reservations ADD COLUMN adults_count INTEGER');
+  }
+  if (!reservationColumns.includes('children_count')) {
+    db.exec('ALTER TABLE Reservations ADD COLUMN children_count INTEGER');
+  }
   const housekeepingColumns = db.prepare('PRAGMA table_info(HousekeepingTasks)').all().map((c) => c.name);
   if (!housekeepingColumns.includes('inspection_status')) {
     db.exec('ALTER TABLE HousekeepingTasks ADD COLUMN inspection_status TEXT');

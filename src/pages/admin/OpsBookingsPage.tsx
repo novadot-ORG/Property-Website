@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { CalendarDays, RefreshCw, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { adminApi, getAdminToken, type SuperReservation } from '@/services/api/admin.api';
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy } from '@/utils/date';
@@ -272,27 +272,6 @@ export function OpsBookingsPage() {
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Reservations — Operations" description="Guest bookings and arrivals board" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0D0] pb-5">
-          <div>
-            <p className="flex items-center gap-2 text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">
-              <CalendarDays className="h-4 w-4" aria-hidden="true" /> Operations Admin
-            </p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Reservations &amp; Arrivals Board</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">
-              Every website and admin booking, grouped by arrival status. Check guests in and out; check-out
-              auto-assigns the villa work pack to start 1 hour later (clothes wash, essential-kit change, cleaning,
-              final inspection) — track it live in Housekeeping.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => loadBookings().catch(() => {})}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#EAE0D0] bg-[#FFFFFF] px-4 py-2 text-xs font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
-          </button>
-        </div>
-
         {banner && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
             {banner}{' '}

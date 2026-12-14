@@ -371,7 +371,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/guest/bookings' && req.method === 'POST') {
-        const { property_id, check_in, check_out, check_in_time, check_out_time, guests_count } = await readBody(req);
+        const { property_id, check_in, check_out, check_in_time, check_out_time, guests_count, adults_count, children_count } = await readBody(req);
         if (!property_id || !check_in || !check_out) {
           return sendJson(res, 400, { error: 'Property, check-in and check-out are required' });
         }
@@ -388,6 +388,8 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Check-out must be after check-in' });
         }
         const guests = Number(guests_count || 2);
+        const adultsNum = adults_count !== undefined ? Number(adults_count) : guests;
+        const childrenNum = children_count !== undefined ? Number(children_count) : 0;
         if (!Number.isInteger(guests) || guests < 1) {
           return sendJson(res, 400, { error: 'Guests must be 1 or more' });
         }
@@ -413,9 +415,9 @@ const server = http.createServer(async (req, res) => {
           }
           const resId = `RES-${crypto.randomUUID().slice(0, 8)}`;
           db.prepare(
-            `INSERT INTO Reservations (id, property_id, guest_id, check_in, check_out, check_in_time, check_out_time, guests_count, total_gbp, source, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Direct', 'Confirmed')`
-          ).run(resId, dbPropertyId, guest.id, check_in, check_out, cleanInTime, cleanOutTime, guests, totalGbp);
+            `INSERT INTO Reservations (id, property_id, guest_id, check_in, check_out, check_in_time, check_out_time, guests_count, adults_count, children_count, total_gbp, source, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Direct', 'Confirmed')`
+          ).run(resId, dbPropertyId, guest.id, check_in, check_out, cleanInTime, cleanOutTime, guests, adultsNum, childrenNum, totalGbp);
           createArrivalPreparationTask(dbPropertyId, check_in, cleanInTime);
           logAudit(guestUser.id, 'GUEST_BOOKING_CREATE', 'Reservation', resId, `${dbPropertyId} (${check_in} to ${check_out})`);
           return resId;

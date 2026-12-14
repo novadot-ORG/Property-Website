@@ -197,6 +197,8 @@ export function StickyBookingPanel({
         check_in_time: checkInTime,
         check_out_time: checkOutTime,
         guests_count: adults + children,
+        adults_count: adults,
+        children_count: children,
       });
       clearPendingBooking();
       setSubmittedRef(created.id);

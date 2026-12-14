@@ -249,7 +249,13 @@ export function GuestProfilePage() {
                   { label: 'Check-in Time', value: booking.check_in_time || '15:00' },
                   { label: 'Check-out Time', value: booking.check_out_time || '11:00' },
                   { label: 'Nights', value: String(nights) },
-                  { label: 'Guests', value: String(booking.guests_count) },
+                  {
+                    label: 'Guests',
+                    value:
+                      typeof (booking as { adults_count?: number }).adults_count === 'number'
+                        ? `${booking.guests_count} (${(booking as { adults_count?: number }).adults_count} Adults, ${(booking as { children_count?: number }).children_count ?? 0} Children)`
+                        : `${booking.guests_count} Guests`,
+                  },
                   { label: 'Source', value: booking.source },
                   { label: 'Status', value: booking.status },
                   { label: 'Total', value: formatCurrencyGbp(booking.total_gbp) },
