@@ -5,6 +5,13 @@ html {
   scrollbar-gutter: stable;
 }
 
+input[type='time']::-webkit-datetime-edit-hour-field:focus,
+input[type='time']::-webkit-datetime-edit-minute-field:focus,
+input[type='time']::-webkit-datetime-edit-ampm-field:focus {
+  background-color: transparent;
+  color: inherit;
+}
+
 @theme {
   --color-espresso: #241B13;
   --color-mocha: #5B4632;
@@ -23,6 +30,7 @@ html {
     opacity: 0;
     transform: translateY(10px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -33,6 +41,7 @@ html {
   from {
     transform: scaleX(0);
   }
+
   to {
     transform: scaleX(1);
   }
@@ -44,6 +53,7 @@ html {
     transform: translateY(14px);
     filter: blur(6px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -55,6 +65,7 @@ html {
   from {
     background-position: 200% center;
   }
+
   to {
     background-position: -100% center;
   }
@@ -64,6 +75,7 @@ html {
   from {
     stroke-dashoffset: 302;
   }
+
   to {
     stroke-dashoffset: 0;
   }
@@ -74,9 +86,11 @@ html {
     opacity: 0;
     transform: translateY(6px) scale(1);
   }
+
   30% {
     opacity: 0.9;
   }
+
   100% {
     opacity: 0;
     transform: translateY(-30px) scale(0.4);
@@ -84,11 +98,13 @@ html {
 }
 
 @keyframes aureva-splash-glow {
+
   0%,
   100% {
     opacity: 0.55;
     transform: translate(-50%, -50%) scale(1);
   }
+
   50% {
     opacity: 0.9;
     transform: translate(-50%, -50%) scale(1.12);
@@ -97,14 +113,12 @@ html {
 
 /* Opening-loader pieces (unlayered so they combine cleanly with utilities). */
 .aureva-splash-letter-shimmer {
-  background-image: linear-gradient(
-    110deg,
-    #a98a56 0%,
-    #d5b77a 35%,
-    #fff6d8 50%,
-    #d5b77a 65%,
-    #a98a56 100%
-  );
+  background-image: linear-gradient(110deg,
+      #a98a56 0%,
+      #d5b77a 35%,
+      #fff6d8 50%,
+      #d5b77a 65%,
+      #a98a56 100%);
   background-size: 200% auto;
   -webkit-background-clip: text;
   background-clip: text;
@@ -139,6 +153,7 @@ html {
   from {
     transform: scale(1.03);
   }
+
   to {
     transform: scale(1.15);
   }

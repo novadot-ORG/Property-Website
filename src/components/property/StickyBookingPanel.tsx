@@ -90,8 +90,8 @@ export function StickyBookingPanel({
   const todayIso = todayIsoLocal();
   const [checkIn, setCheckIn] = useState(initialCheckIn || pendingBooking?.checkIn || '');
   const [checkOut, setCheckOut] = useState(initialCheckOut || pendingBooking?.checkOut || '');
-  const [checkInTime, setCheckInTime] = useState(pendingBooking?.checkInTime || '15:00');
-  const [checkOutTime, setCheckOutTime] = useState(pendingBooking?.checkOutTime || '11:00');
+  const [checkInTime, setCheckInTime] = useState(pendingBooking?.checkInTime || '');
+  const [checkOutTime, setCheckOutTime] = useState(pendingBooking?.checkOutTime || '');
   const [adults, setAdults] = useState(pendingBooking?.adults ?? 0);
   const [children, setChildren] = useState(pendingBooking?.children ?? 0);
   const [specialRequests, setSpecialRequests] = useState(pendingBooking?.specialRequests ?? '');
@@ -123,8 +123,8 @@ export function StickyBookingPanel({
 
   const hasDateOverlap = Boolean(
     checkIn &&
-      checkOut &&
-      bookedStays.some((b) => checkIn < b.check_out && checkOut > b.check_in)
+    checkOut &&
+    bookedStays.some((b) => checkIn < b.check_out && checkOut > b.check_in)
   );
 
   const nights = useMemo(() => {
@@ -134,8 +134,11 @@ export function StickyBookingPanel({
   }, [checkIn, checkOut, villa.minimumNights]);
 
   const accommodationTotal = nights * villa.nightlyRateGbp;
+  const discountPct = nights >= 10 ? 15 : nights >= 5 ? 10 : 3;
+  const discountAmount = Math.round(accommodationTotal * (discountPct / 100));
   const conciergeFee = Math.round(accommodationTotal * 0.05);
-  const grandTotal = accommodationTotal + villa.cleaningFeeGbp + conciergeFee;
+  const originalGrandTotal = accommodationTotal + villa.cleaningFeeGbp + conciergeFee;
+  const grandTotal = originalGrandTotal - discountAmount;
 
   const handleCopyRef = async () => {
     if (!submittedRef) return;
@@ -221,7 +224,7 @@ export function StickyBookingPanel({
         err instanceof Error
           ? err.message
           : ((err as { message?: string } | null)?.message ??
-              'Booking could not be completed. The villa may already be reserved for these dates — please try different dates.')
+            'Booking could not be completed. The villa may already be reserved for these dates — please try different dates.')
       );
     } finally {
       setSubmitting(false);
@@ -369,13 +372,23 @@ export function StickyBookingPanel({
               >
                 Check-in Time
               </label>
-              <input
-                id="booking-checkin-time"
-                type="time"
-                value={checkInTime}
-                onChange={(e) => setCheckInTime(e.target.value)}
-                className="w-full border border-[#EAE0D0] bg-[#FAF6EE]/40 px-3 py-2 text-sm text-[#241B13]"
-              />
+              <div className="relative">
+                <input
+                  id="booking-checkin-time"
+                  type="time"
+                  value={checkInTime}
+                  onKeyDown={(e) => e.preventDefault()}
+                  onClick={(e) => e.currentTarget.showPicker?.()}
+                  onChange={(e) => setCheckInTime(e.target.value)}
+                  className={`w-full cursor-pointer border border-[#EAE0D0] bg-[#FAF6EE]/40 px-3 py-2 text-sm ${checkInTime ? 'text-[#241B13]' : 'text-transparent'
+                    }`}
+                />
+                {!checkInTime && (
+                  <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-[#5B4632]/70">
+                    HH:MM
+                  </span>
+                )}
+              </div>
             </div>
             <div>
               <label
@@ -384,13 +397,23 @@ export function StickyBookingPanel({
               >
                 Check-out Time
               </label>
-              <input
-                id="booking-checkout-time"
-                type="time"
-                value={checkOutTime}
-                onChange={(e) => setCheckOutTime(e.target.value)}
-                className="w-full border border-[#EAE0D0] bg-[#FAF6EE]/40 px-3 py-2 text-sm text-[#241B13]"
-              />
+              <div className="relative">
+                <input
+                  id="booking-checkout-time"
+                  type="time"
+                  value={checkOutTime}
+                  onKeyDown={(e) => e.preventDefault()}
+                  onClick={(e) => e.currentTarget.showPicker?.()}
+                  onChange={(e) => setCheckOutTime(e.target.value)}
+                  className={`w-full cursor-pointer border border-[#EAE0D0] bg-[#FAF6EE]/40 px-3 py-2 text-sm ${checkOutTime ? 'text-[#241B13]' : 'text-transparent'
+                    }`}
+                />
+                {!checkOutTime && (
+                  <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-[#5B4632]/70">
+                    HH:MM
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -473,6 +496,18 @@ export function StickyBookingPanel({
             </p>
           )}
 
+          <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-[#FFF6D6] to-[#FDE8B4] px-3.5 py-2.5 text-[#241B13] shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A5A17]">Stay Offers</p>
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs font-medium sm:text-sm">
+              <span>
+                5 nights <strong className="font-bold text-[#9A5A17]">10% OFF</strong>
+              </span>
+              <span>
+                10 nights <strong className="font-bold text-[#9A5A17]">15% OFF</strong>
+              </span>
+            </div>
+          </div>
+
           {nights > 0 && (
             <div className="space-y-1.5 border-t border-[#E7E3DA] pt-3 text-sm text-[#343832]">
               <div className="flex justify-between">
@@ -481,6 +516,18 @@ export function StickyBookingPanel({
                 </span>
                 <span>{formatCurrencyGbp(accommodationTotal)}</span>
               </div>
+              {discountPct > 0 && (
+                <div className="flex justify-between text-emerald-800">
+                  <span>
+                    {nights >= 10
+                      ? '10+ nights stay discount (15%)'
+                      : nights >= 5
+                        ? '5+ nights stay discount (10%)'
+                        : 'Direct booking savings (3%)'}
+                  </span>
+                  <span>−{formatCurrencyGbp(discountAmount)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span>Estate preparation &amp; linen</span>
                 <span>{formatCurrencyGbp(villa.cleaningFeeGbp)}</span>
@@ -489,9 +536,16 @@ export function StickyBookingPanel({
                 <span>Private concierge service (5%)</span>
                 <span>{formatCurrencyGbp(conciergeFee)}</span>
               </div>
-              <div className="flex justify-between border-t border-[#E7E3DA] pt-2 font-medium text-[#171916]">
+              <div className="flex items-baseline justify-between border-t border-[#E7E3DA] pt-2 font-medium text-[#171916]">
                 <span>Estimated Total</span>
-                <span className="font-sans text-xl font-semibold">{formatCurrencyGbp(grandTotal)}</span>
+                <span className="font-sans text-xl font-semibold">
+                  {discountPct > 0 && (
+                    <span className="mr-2 text-sm font-normal text-[#77644F] line-through">
+                      {formatCurrencyGbp(originalGrandTotal)}
+                    </span>
+                  )}
+                  {formatCurrencyGbp(grandTotal)}
+                </span>
               </div>
             </div>
           )}
@@ -499,7 +553,7 @@ export function StickyBookingPanel({
           <Button
             variant="primary"
             size="lg"
-            className="w-full"
+            className="w-full bg-gradient-to-br from-[#243B2C] via-[#18271D] to-[#0F1912] font-semibold text-[#FBE8AC] shadow-[0_14px_32px_-10px_rgba(24,39,29,0.6),inset_0_1px_0_rgba(255,255,255,0.18)] ring-1 ring-[#D5B77A]/50 backdrop-blur-md transition-all duration-300 hover:-translate-y-0.5 hover:from-[#2C4736] hover:via-[#1E3125] hover:to-[#132017] hover:text-[#FFF3C4]"
             onClick={handleRequestBooking}
             isLoading={submitting}
           >
