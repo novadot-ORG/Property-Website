@@ -72,9 +72,6 @@ export function VillaShowcaseVideo({ villaName, images }: VillaShowcaseVideoProp
             <p className="text-[10px] font-medium tracking-[0.2em] uppercase text-[#F4D9A0]">
               Now Showing · 0{activeIndex + 1} / 0{slides.length}
             </p>
-            <p className="mt-0.5 font-editorial text-xl text-[#FAF6EE] sm:text-2xl">
-              {SPACE_LABELS[activeIndex] ?? `Space ${activeIndex + 1}`}
-            </p>
           </div>
 
           <div className="flex items-center gap-1.5">
