@@ -93,18 +93,12 @@ export function PublicHeader() {
           ) : (
             <Link
               to={ROUTES.login}
-              className="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.12em] uppercase text-[#F5F0E7] transition-colors hover:text-[#D5B77A]"
+              className="inline-flex items-center gap-1.5 bg-gradient-to-br from-[#FBE8AC] via-[#EFAE2E] to-[#C96A0A] px-5 py-2.5 text-xs font-semibold tracking-[0.1em] uppercase text-[#29251F] shadow-[0_12px_28px_-10px_rgba(201,106,10,0.5)] ring-1 ring-[#FFE9B8]/50 transition-all duration-300 hover:from-[#FFF3C4] hover:via-[#FFC84D] hover:to-[#E8890C] hover:text-[#29251F]"
             >
-              <CircleUserRound className="h-5 w-5" aria-hidden="true" />
+              <CircleUserRound className="h-4 w-4" aria-hidden="true" />
               Sign In
             </Link>
           )}
-          <Link
-            to={ROUTES.villas}
-            className="bg-gradient-to-br from-[#FBE8AC] via-[#EFAE2E] to-[#C96A0A] px-5 py-2.5 text-xs font-semibold tracking-[0.1em] uppercase text-[#29251F] shadow-[0_12px_28px_-10px_rgba(201,106,10,0.5)] ring-1 ring-[#FFE9B8]/50 transition-all duration-300 hover:from-[#FFF3C4] hover:via-[#FFC84D] hover:to-[#E8890C] hover:text-[#29251F]"
-          >
-            Book a Stay
-          </Link>
         </div>
 
         <button
@@ -149,7 +143,7 @@ export function PublicHeader() {
                 <Link
                   to={ROUTES.login}
                   onClick={() => setMobileOpen(false)}
-                  className="inline-flex items-center justify-center gap-2 border border-[#18271D]/35 px-5 py-3 text-center text-xs font-medium tracking-[0.12em] uppercase text-[#18271D]"
+                  className="inline-flex items-center justify-center gap-2 bg-gradient-to-br from-[#FBE8AC] via-[#EFAE2E] to-[#C96A0A] px-5 py-3 text-center text-xs font-semibold tracking-[0.12em] uppercase text-[#29251F] shadow-[0_12px_28px_-10px_rgba(201,106,10,0.5)] ring-1 ring-[#FFE9B8]/50 transition-all duration-300 hover:from-[#FFF3C4] hover:via-[#FFC84D] hover:to-[#E8890C] hover:text-[#29251F]"
                 >
                   <CircleUserRound className="h-5 w-5" aria-hidden="true" />
                   Sign In

@@ -227,7 +227,12 @@ export function OpsDashboardPage() {
 
         {banner && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
-            {banner}
+            {banner}{' '}
+            {banner.includes('checked out') && (
+              <Link to="/admin/operations/housekeeping" className="font-semibold underline underline-offset-2 hover:text-emerald-950">
+                Track in Housekeeping
+              </Link>
+            )}
           </div>
         )}
         {error && (

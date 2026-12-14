@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { createBrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { ROUTES } from '@/constants/routes';
 import { PublicLayout } from '@/layouts/PublicLayout';
 import { AdminLayout } from '@/layouts/AdminLayout';
@@ -85,6 +85,8 @@ export const router = createBrowserRouter([
       { path: ROUTES.login, element: withSuspense(<LoginPage />) },
       { path: ROUTES.register, element: withSuspense(<RegisterPage />) },
       { path: ROUTES.guest.profile, element: withSuspense(<GuestProfilePage />) },
+      // Bookings live on the profile page — send the intuitive address there too.
+      { path: '/guest/bookings/*', element: <Navigate to={`${ROUTES.guest.profile}#bookings`} replace /> },
       { path: '*', element: withSuspense(<NotFoundPage />) },
     ],
   },

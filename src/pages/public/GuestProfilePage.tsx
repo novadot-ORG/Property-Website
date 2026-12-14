@@ -268,6 +268,9 @@ export function GuestProfilePage() {
                         <span className="block text-xs text-[#5B4632]">
                           {formatDateDdMmYyyy(booking.check_in)} ({booking.check_in_time || '15:00'}) → {formatDateDdMmYyyy(booking.check_out)} ({booking.check_out_time || '11:00'}) · {nights} night(s)
                         </span>
+                        <span className="mt-0.5 block font-mono text-[11px] text-[#9A5A17]">
+                          Ref {booking.id}
+                        </span>
                       </span>
                       <span className="flex items-center gap-3">
                         <span

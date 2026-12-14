@@ -19,9 +19,23 @@ const PARTICLES = [
  */
 export function SplashLoader() {
   const [leaving, setLeaving] = useState(false);
-  const [done, setDone] = useState(false);
+  // Play the 3-second opening animation once per browser session only —
+  // repeat visits and reloads in the same session go straight to the site.
+  const [done, setDone] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('aureva_splash_seen') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
+    if (done) return;
+    try {
+      window.sessionStorage.setItem('aureva_splash_seen', '1');
+    } catch {
+      // Storage unavailable (e.g. private mode) — animation simply plays again next load.
+    }
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const fadeAt = reduced ? 350 : 2600;
     const doneAt = reduced ? 500 : 3000;
@@ -42,7 +56,7 @@ export function SplashLoader() {
       window.clearTimeout(doneTimer);
       document.body.style.overflow = previousOverflow;
     };
-  }, []);
+  }, [done]);
 
   if (done) return null;
 

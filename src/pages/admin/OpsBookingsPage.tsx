@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { CalendarDays, RefreshCw, Search } from 'lucide-react';
 import { adminApi, getAdminToken, type SuperReservation } from '@/services/api/admin.api';
 import { formatCurrencyGbp } from '@/utils/format';
@@ -295,7 +295,12 @@ export function OpsBookingsPage() {
 
         {banner && (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
-            {banner}
+            {banner}{' '}
+            {banner.includes('checked out') && (
+              <Link to="/admin/operations/housekeeping" className="font-semibold underline underline-offset-2 hover:text-emerald-950">
+                Track in Housekeeping
+              </Link>
+            )}
           </div>
         )}
         {error && (

@@ -34,8 +34,8 @@ export function VillaSearchBar() {
   const [region, setRegion] = useState('All');
   const [checkIn, setCheckIn] = useState('');
   const [checkOut, setCheckOut] = useState('');
-  const [adults, setAdults] = useState('');
-  const [children, setChildren] = useState('');
+  const [adults, setAdults] = useState('2');
+  const [children, setChildren] = useState('0');
   const today = todayIso();
 
   const handleCheckInChange = (iso: string) => {

@@ -92,7 +92,7 @@ export function StickyBookingPanel({
   const [checkOut, setCheckOut] = useState(initialCheckOut || pendingBooking?.checkOut || '');
   const [checkInTime, setCheckInTime] = useState(pendingBooking?.checkInTime || '');
   const [checkOutTime, setCheckOutTime] = useState(pendingBooking?.checkOutTime || '');
-  const [adults, setAdults] = useState(pendingBooking?.adults ?? 0);
+  const [adults, setAdults] = useState(pendingBooking?.adults || 2);
   const [children, setChildren] = useState(pendingBooking?.children ?? 0);
   const [specialRequests, setSpecialRequests] = useState(pendingBooking?.specialRequests ?? '');
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
