@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronDown, RefreshCw, Search, Users } from 'lucide-react';
+import { ChevronDown, RefreshCw, Search } from 'lucide-react';
 import { adminApi, getAdminToken, type OpsGuest, type SuperReservation } from '@/services/api/admin.api';
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy } from '@/utils/date';
 import { PageHead } from '@/components/common/PageHead';
+import { useActiveVilla } from '@/hooks/useActiveVilla';
 
 const BOOKING_STATUS_CLASSES: Record<string, string> = {
   Confirmed: 'border-emerald-200 bg-emerald-50 text-emerald-800',
@@ -21,6 +22,7 @@ function nightsBetween(from: string, to: string): number {
 
 export function OpsGuestsPage() {
   const navigate = useNavigate();
+  const { villaName } = useActiveVilla();
   const [guests, setGuests] = useState<OpsGuest[]>([]);
   const [bookings, setBookings] = useState<SuperReservation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,27 +67,37 @@ export function OpsGuestsPage() {
     };
   }, [loadData, navigate]);
 
-  const filteredGuests = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return guests;
-    return guests.filter(
-      (g) =>
-        g.full_name.toLowerCase().includes(q) ||
-        g.email.toLowerCase().includes(q) ||
-        (g.phone ?? '').toLowerCase().includes(q)
-    );
-  }, [guests, search]);
+  const villaBookings = useMemo(
+    () => bookings.filter((b) => b.property_name.toLowerCase() === villaName.toLowerCase()),
+    [bookings, villaName]
+  );
 
   const bookingsByEmail = useMemo(() => {
     const map = new Map<string, SuperReservation[]>();
-    for (const booking of bookings) {
+    for (const booking of villaBookings) {
       const key = booking.guest_email.trim().toLowerCase();
       const existing = map.get(key) ?? [];
       existing.push(booking);
       map.set(key, existing);
     }
     return map;
-  }, [bookings]);
+  }, [villaBookings]);
+
+  const villaGuests = useMemo(
+    () => guests.filter((g) => bookingsByEmail.has(g.email.trim().toLowerCase())),
+    [guests, bookingsByEmail]
+  );
+
+  const filteredGuests = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return villaGuests;
+    return villaGuests.filter(
+      (g) =>
+        g.full_name.toLowerCase().includes(q) ||
+        g.email.toLowerCase().includes(q) ||
+        (g.phone ?? '').toLowerCase().includes(q)
+    );
+  }, [villaGuests, search]);
 
   const totalSpent = guests.reduce((sum, g) => sum + Number(g.total_spent_gbp || 0), 0);
   const guestsWithBookings = guests.filter((g) => g.booking_count > 0).length;
@@ -103,17 +115,11 @@ export function OpsGuestsPage() {
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Guests — Operations" description="Guest records and booking history" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0D0] pb-5">
-          <div>
-            <p className="flex items-center gap-2 text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">
-              <Users className="h-4 w-4" aria-hidden="true" /> Operations Admin
-            </p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Guests</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">
-              {guests.length} guest record(s) · {guestsWithBookings} with bookings · {formatCurrencyGbp(totalSpent)}{' '}
-              total stay value
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[#5B4632]">
+            {guests.length} guest record(s) · {guestsWithBookings} with bookings · {formatCurrencyGbp(totalSpent)}{' '}
+            total stay value
+          </p>
           <button
             type="button"
             onClick={() => loadData().catch(() => {})}

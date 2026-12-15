@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { BedDouble, Plus, RefreshCw, Search } from 'lucide-react';
+import { Plus, RefreshCw, Search } from 'lucide-react';
 import { adminApi, getAdminToken } from '@/services/api/admin.api';
 import { PageHead } from '@/components/common/PageHead';
+import { useActiveVilla } from '@/hooks/useActiveVilla';
 import { formatDateDdMmYyyy } from '@/utils/date';
 
 type OpsPropertiesData = Awaited<ReturnType<typeof adminApi.getOpsProperties>>;
@@ -30,6 +31,7 @@ const fieldInputClass =
 
 export function OpsRoomsPage() {
   const navigate = useNavigate();
+  const { villaName } = useActiveVilla();
   const [searchParams] = useSearchParams();
   const [properties, setProperties] = useState<OpsProperty[]>([]);
   const [rooms, setRooms] = useState<OpsRoom[]>([]);
@@ -99,12 +101,13 @@ export function OpsRoomsPage() {
         (!q || room.name.toLowerCase().includes(q) || room.room_type.toLowerCase().includes(q))
     );
     return properties
+      .filter((property) => property.name.toLowerCase() === villaName.toLowerCase())
       .map((property) => ({
         property,
         rooms: filteredRooms.filter((room) => room.property_id === property.id),
       }))
       .filter((group) => group.rooms.length > 0);
-  }, [properties, rooms, search, propertyFilter]);
+  }, [properties, rooms, search, propertyFilter, villaName]);
 
   const handleRoomStatus = async (
     room: OpsRoom,
@@ -171,16 +174,7 @@ export function OpsRoomsPage() {
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Rooms — Operations" description="Villa rooms and their live status" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0D0] pb-5">
-          <div>
-            <p className="flex items-center gap-2 text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">
-              <BedDouble className="h-4 w-4" aria-hidden="true" /> Operations Admin
-            </p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Villa Rooms</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">
-              Live cleaning, inventory and maintenance status per room — changes save immediately.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-end gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"

@@ -65,6 +65,7 @@ export function SuperAdminPage() {
     password: '',
     department: 'Guest',
     role_id: '',
+    villa_id: '',
   });
   const [newUserError, setNewUserError] = useState<string | null>(null);
   const userEditRef = useRef<HTMLDivElement>(null);
@@ -75,6 +76,7 @@ export function SuperAdminPage() {
     email: '',
     department: '',
     role_id: '',
+    villa_id: '',
     password: '',
   });
   const [userEditError, setUserEditError] = useState<string | null>(null);
@@ -267,6 +269,11 @@ export function SuperAdminPage() {
       setNewUserError('Password must be at least 8 characters.');
       return;
     }
+    const selectedRole = roles.find((r) => r.id === newUserDraft.role_id);
+    if (selectedRole?.scope === 'operations' && !newUserDraft.villa_id) {
+      setNewUserError('Select the assigned villa for this Operations account.');
+      return;
+    }
     try {
       await adminApi.createSuperUser({
         full_name: fullName,
@@ -274,8 +281,9 @@ export function SuperAdminPage() {
         password: newUserDraft.password,
         department: newUserDraft.department.trim() || 'Guest',
         role_id: newUserDraft.role_id || undefined,
+        villa_id: newUserDraft.villa_id || null,
       });
-      setNewUserDraft({ full_name: '', email: '', password: '', department: 'Guest', role_id: '' });
+      setNewUserDraft({ full_name: '', email: '', password: '', department: 'Guest', role_id: '', villa_id: '' });
       setNewUserError(null);
       setShowAddUser(false);
       await loadUsers();
@@ -296,6 +304,7 @@ export function SuperAdminPage() {
       email: target.email,
       department: target.department ?? '',
       role_id: target.role_ids[0] ?? '',
+      villa_id: target.villa_id ?? '',
       password: '',
     });
     window.requestAnimationFrame(() => {
@@ -319,12 +328,18 @@ export function SuperAdminPage() {
       setUserEditError('New password must be at least 8 characters (or leave blank to keep it).');
       return;
     }
+    const selectedRole = roles.find((r) => r.id === userEditDraft.role_id);
+    if (selectedRole?.scope === 'operations' && !userEditDraft.villa_id) {
+      setUserEditError('Select the assigned villa for this Operations account.');
+      return;
+    }
     try {
       await adminApi.updateSuperUser(editingUserId, {
         full_name: fullName,
         email,
         department: userEditDraft.department.trim(),
         role_id: userEditDraft.role_id || null,
+        villa_id: userEditDraft.villa_id || null,
         ...(userEditDraft.password ? { password: userEditDraft.password } : {}),
       });
       setEditingUserId(null);
@@ -803,6 +818,24 @@ export function SuperAdminPage() {
                       ))}
                     </select>
                   </label>
+                  <label className="text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">
+                    Assigned Villa
+                    <select
+                      value={newUserDraft.villa_id}
+                      onChange={(e) => setNewUserDraft((d) => ({ ...d, villa_id: e.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-[#EAE0D0] bg-white px-3 py-2 text-sm text-[#241B13]"
+                    >
+                      <option value="">No villa (Super / Guest accounts)</option>
+                      {(data?.properties ?? []).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="mt-1 block text-[10px] font-normal normal-case tracking-normal text-[#5B4632]">
+                      Required for Operations accounts — they only ever see this villa.
+                    </span>
+                  </label>
                 </div>
                 {newUserError && (
                   <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">
@@ -884,6 +917,27 @@ export function SuperAdminPage() {
                     )}
                   </label>
                   <label className="text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">
+                    Assigned Villa
+                    <select
+                      value={userEditDraft.villa_id}
+                      disabled={editingUserId === user.id}
+                      onChange={(e) => setUserEditDraft((d) => ({ ...d, villa_id: e.target.value }))}
+                      className="mt-1 w-full rounded-xl border border-[#EAE0D0] bg-white px-3 py-2 text-sm text-[#241B13] disabled:opacity-60"
+                    >
+                      <option value="">No villa (Super / Guest accounts)</option>
+                      {(data?.properties ?? []).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                    {editingUserId === user.id && (
+                      <span className="mt-1 block text-[10px] font-normal normal-case tracking-normal text-[#5B4632]">
+                        Your own villa assignment cannot be changed here.
+                      </span>
+                    )}
+                  </label>
+                  <label className="text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">
                     New Password
                     <input
                       type="password"
@@ -928,6 +982,7 @@ export function SuperAdminPage() {
                     <th className="py-3 pr-4">User</th>
                     <th className="py-3 pr-4">Department</th>
                     <th className="py-3 pr-4">Role</th>
+                    <th className="py-3 pr-4">Assigned Villa</th>
                     <th className="py-3 pr-4">Status</th>
                     <th className="py-3 pr-4">Created</th>
                     <th className="py-3">Action</th>
@@ -936,7 +991,7 @@ export function SuperAdminPage() {
                 <tbody className="divide-y divide-[#EAE0D0]/60">
                   {filteredUsers.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="py-4 text-xs text-[#5B4632]">
+                      <td colSpan={7} className="py-4 text-xs text-[#5B4632]">
                         {hasActiveUserFilters
                           ? 'No users match your filters. Clear filters or try a different search.'
                           : 'No users found. Use “+ Add User” to create one.'}
@@ -959,7 +1014,7 @@ export function SuperAdminPage() {
                         {isFirstOfCategory && (
                           <tr className="bg-[#FAF6EE]">
                             <td
-                              colSpan={6}
+                              colSpan={7}
                               className="px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-[#9A5A17]"
                             >
                               {categoryLabel}
@@ -974,6 +1029,9 @@ export function SuperAdminPage() {
                       <td className="py-3 pr-4 text-[#5B4632]">{u.department || '—'}</td>
                       <td className="py-3 pr-4 text-[#5B4632]">
                         {u.role_names.length > 0 ? u.role_names.join(', ') : 'Guest (no staff role)'}
+                      </td>
+                      <td className="py-3 pr-4 text-[#5B4632]">
+                        {u.villa_name || (u.role_scopes.includes('super') ? 'All villas' : '—')}
                       </td>
                       <td className="py-3 pr-4">
                         <span
@@ -1883,6 +1941,7 @@ export function SuperAdminPage() {
                 <tr className="border-b border-[#EAE0D0] text-[10px] font-medium tracking-[0.14em] uppercase text-[#5B4632]">
                   <th className="py-2.5 pr-4">Action</th>
                   <th className="py-2.5 pr-4">Details</th>
+                  <th className="py-2.5 pr-4">Villa</th>
                   <th className="py-2.5 pr-4">User</th>
                   <th className="py-2.5 text-right">Timestamp</th>
                 </tr>
@@ -1903,7 +1962,15 @@ export function SuperAdminPage() {
                           {l.action}
                         </span>
                       </td>
-                      <td className="py-3 pr-4 text-sm text-[#241B13]">{l.details}</td>
+                      <td className="py-3 pr-4 text-sm text-[#241B13]">
+                        {l.details}
+                        {(l.previous_value || l.new_value) && (
+                          <span className="mt-0.5 block text-[11px] text-[#9A5A17]">
+                            {l.previous_value || '—'} → {l.new_value || '—'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-4 whitespace-nowrap text-[#5B4632]">{l.villa_name || '—'}</td>
                       <td className="py-3 pr-4 font-medium text-[#5B4632]">{l.full_name || 'System'}</td>
                       <td className="py-3 text-right font-mono text-[11px] text-[#5B4632]">{formatDateTimeDdMmYyyy(l.created_at)}</td>
                     </tr>

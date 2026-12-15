@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Download, PoundSterling, RefreshCw } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Download, RefreshCw } from 'lucide-react';
 import {
   adminApi,
   downloadOpsReport,
@@ -38,6 +38,10 @@ const REPORTS: Array<{ kind: OpsReportKind; label: string; description: string }
 
 export function OpsFinancePage() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  // One page, two responsibilities: Super Admin sees full executive reporting;
+  // Operations sees only its operational job — recording payments.
+  const isSuperView = pathname.startsWith('/admin/super');
   const [finance, setFinance] = useState<OpsFinanceData | null>(null);
   const [analytics, setAnalytics] = useState<SuperAnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -148,16 +152,8 @@ export function OpsFinancePage() {
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Finance — AUREVA" description="Booking revenue, payments and reports" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0D0] pb-5">
-          <div>
-            <p className="flex items-center gap-2 text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">
-              <PoundSterling className="h-4 w-4" aria-hidden="true" /> Finance
-            </p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Finance &amp; Payments</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">
-              Gross booked value excludes cancelled bookings. Record payments against each booking below.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[#5B4632]">Gross booked excludes cancelled bookings.</p>
           <button
             type="button"
             onClick={() => loadFinance().catch(() => {})}
@@ -197,6 +193,7 @@ export function OpsFinancePage() {
           ))}
         </div>
 
+        {isSuperView && (
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
             <h2 className="font-editorial text-2xl text-[#241B13]">Revenue by Villa</h2>
@@ -251,6 +248,7 @@ export function OpsFinancePage() {
             )}
           </section>
         </div>
+        )}
 
         <section className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
           <h2 className="font-editorial text-2xl text-[#241B13]">Bookings &amp; Payments ({bookings.length})</h2>
@@ -330,6 +328,7 @@ export function OpsFinancePage() {
           )}
         </section>
 
+        {isSuperView && (
         <section id="reports" className="scroll-mt-28 rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
           <h2 className="font-editorial text-2xl text-[#241B13]">Reports</h2>
           <p className="mt-1 text-xs text-[#5B4632]">Download operational data as CSV spreadsheets.</p>
@@ -353,12 +352,11 @@ export function OpsFinancePage() {
             ))}
           </div>
         </section>
+        )}
 
-        {analytics && (() => {
-          const { revenueByMonth, bySource, byProperty, byStatus } = analytics;
+        {isSuperView && analytics && (() => {
+          const { revenueByMonth, byStatus } = analytics;
           const maxMonthRevenue = Math.max(1, ...revenueByMonth.map((m) => m.revenueGbp));
-          const maxSourceRevenue = Math.max(1, ...bySource.map((s) => s.revenueGbp));
-          const maxPropertyRevenue = Math.max(1, ...byProperty.map((p) => p.revenueGbp));
           return (
             <>
               <div className="grid gap-6 lg:grid-cols-2">
@@ -396,60 +394,9 @@ export function OpsFinancePage() {
                       ))
                     )}
                   </div>
-                  <h3 className="mt-6 font-editorial text-xl text-[#241B13]">Revenue by Source</h3>
-                  <div className="mt-3 space-y-3">
-                    {bySource.length === 0 ? (
-                      <p className="text-xs text-[#5B4632]">No active bookings yet.</p>
-                    ) : (
-                      bySource.map((row) => (
-                        <div key={row.source}>
-                          <div className="flex items-baseline justify-between text-xs">
-                            <span className="font-medium text-[#241B13]">
-                              {row.source} <span className="text-[#5B4632]">· {row.bookings} booking(s)</span>
-                            </span>
-                            <span className="font-semibold text-[#241B13]">{formatCurrencyGbp(row.revenueGbp)}</span>
-                          </div>
-                          <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-[#EAE0D0]">
-                            <div
-                              className="h-full rounded-full bg-[#5B4632]"
-                              style={{ width: `${Math.max(2, (row.revenueGbp / maxSourceRevenue) * 100)}%` }}
-                            />
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
                 </section>
               </div>
 
-              <section className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
-                <h2 className="font-editorial text-2xl text-[#241B13]">Revenue by Villa</h2>
-                {byProperty.length === 0 ? (
-                  <p className="mt-4 text-xs text-[#5B4632]">No bookings recorded yet.</p>
-                ) : (
-                  <div className="mt-4 space-y-3">
-                    {byProperty.map((row) => (
-                      <div key={row.property_id}>
-                        <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-                          <span className="font-medium text-[#241B13]">
-                            {row.property_name}{' '}
-                            <span className="text-[#5B4632]">
-                              · {row.bookings} booking(s) · {row.upcoming} upcoming
-                            </span>
-                          </span>
-                          <span className="font-semibold text-[#241B13]">{formatCurrencyGbp(row.revenueGbp)}</span>
-                        </div>
-                        <div className="mt-1 h-2.5 w-full overflow-hidden rounded-full bg-[#EAE0D0]">
-                          <div
-                            className="h-full rounded-full bg-[#A85E1A]"
-                            style={{ width: `${Math.max(2, (row.revenueGbp / maxPropertyRevenue) * 100)}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
             </>
           );
         })()}

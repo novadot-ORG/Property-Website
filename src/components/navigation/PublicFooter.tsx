@@ -1,9 +1,18 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BRAND } from '@/constants/brand';
 import { ROUTES } from '@/constants/routes';
 import { AurevaLogo } from '@/components/common/AurevaLogo';
+import { getGuestSession } from '@/services/api/auth.api';
 
 export function PublicFooter() {
+  const [guestSession, setGuestSession] = useState(() => getGuestSession());
+
+  useEffect(() => {
+    const refreshSession = () => setGuestSession(getGuestSession());
+    window.addEventListener('aureva-guest-session-changed', refreshSession);
+    return () => window.removeEventListener('aureva-guest-session-changed', refreshSession);
+  }, []);
   return (
     <footer className="border-t border-[#D5B77A]/35 bg-[#18271D] text-[#F5F0E7]">
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
@@ -41,11 +50,13 @@ export function PublicFooter() {
               House &amp; Portals
             </h3>
             <ul className="mt-2.5 space-y-1.5 text-sm text-[#F5F0E7]/85">
-              <li>
-                <Link to={ROUTES.login} className="hover:text-[#D5B77A] transition-colors">
-                  Guest Portal Sign In
-                </Link>
-              </li>
+              {!guestSession && (
+                <li>
+                  <Link to={ROUTES.login} className="hover:text-[#D5B77A] transition-colors">
+                    Guest Portal Sign In
+                  </Link>
+                </li>
+              )}
               <li>
                 <Link to={ROUTES.register} className="hover:text-[#D5B77A] transition-colors">
                   Request Membership

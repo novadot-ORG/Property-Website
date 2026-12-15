@@ -26,10 +26,16 @@ export function LoginPage() {
   const [searchParams] = useSearchParams();
   const redirectTo = safeRedirectPath(searchParams.get('redirect'));
   const bookingReason = searchParams.get('reason') === 'booking';
-  const [notice] = useState<string | null>(
+  const [notice, setNotice] = useState<string | null>(
     bookingReason ? 'Please sign in to complete your reservation — you will return to the villa afterwards.' : null
   );
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<'login' | 'forgot-email' | 'forgot-reset'>('login');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetSubmitting, setResetSubmitting] = useState(false);
 
   const {
     register,
@@ -58,6 +64,62 @@ export function LoginPage() {
     }
   };
 
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    if (!resetEmail.trim()) {
+      setError('Please enter your email address.');
+      return;
+    }
+    setResetSubmitting(true);
+    try {
+      const res = await authApi.forgotPassword(resetEmail.trim());
+      if (res.resetToken) {
+        setResetToken(res.resetToken);
+        setMode('forgot-reset');
+        setNotice(res.message);
+      } else {
+        setNotice(res.message);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process password reset request.');
+    } finally {
+      setResetSubmitting(false);
+    }
+  };
+
+  const handleResetSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    if (!resetToken.trim()) {
+      setError('Please enter the reset code.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setResetSubmitting(true);
+    try {
+      const res = await authApi.resetPassword(resetToken.trim(), newPassword);
+      setMode('login');
+      setResetToken('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setNotice(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset password.');
+    } finally {
+      setResetSubmitting(false);
+    }
+  };
+
   return (
     <>
       <PageHead
@@ -71,43 +133,163 @@ export function LoginPage() {
           <p className="text-xs font-medium tracking-[0.16em] uppercase text-[#858B78]">
             Private Access
           </p>
-          <h1 className="mt-2 font-editorial text-3xl text-[#171916]">Sign In to AUREVA</h1>
+          <h1 className="mt-2 font-editorial text-3xl text-[#171916]">
+            {mode === 'login' ? 'Sign In to AUREVA' : 'Reset Your Password'}
+          </h1>
           <p className="mt-2 text-sm text-[#343832]">
-            Access your upcoming itinerary, digital house guide, and concierge requests.
+            {mode === 'login'
+              ? 'Access your upcoming itinerary, digital house guide, and concierge requests.'
+              : mode === 'forgot-email'
+                ? 'Enter your account email to receive a password reset code.'
+                : 'Enter your reset code and choose a new password.'}
           </p>
 
-          <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4" noValidate>
-            <Input
-              label="Email"
-              type="email"
-              autoComplete="email"
-              error={errors.email?.message}
-              {...register('email')}
-            />
-            <Input
-              label="Password"
-              type="password"
-              autoComplete="current-password"
-              error={errors.password?.message}
-              {...register('password')}
-            />
-
-            {error && (
-              <div role="alert" className="border border-red-300 bg-red-50 p-3 text-xs text-red-800">
-                {error}
+          {mode === 'login' && (
+            <form onSubmit={handleSubmit(onSubmit)} className="mt-6 space-y-4" noValidate>
+              <Input
+                label="Email"
+                type="email"
+                autoComplete="email"
+                error={errors.email?.message}
+                {...register('email')}
+              />
+              <div>
+                <Input
+                  label="Password"
+                  type="password"
+                  autoComplete="current-password"
+                  error={errors.password?.message}
+                  {...register('password')}
+                />
+                <div className="mt-1.5 text-right">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      setNotice(null);
+                      setMode('forgot-email');
+                    }}
+                    className="text-xs font-medium text-[#5B4632] underline hover:text-[#171916]"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
               </div>
-            )}
 
-            {notice && (
-              <div className="border border-[#C6A46A]/50 bg-[#F7F5EF] p-3 text-xs text-[#171916]">
-                {notice}
+              {error && (
+                <div role="alert" className="border border-red-300 bg-red-50 p-3 text-xs text-red-800">
+                  {error}
+                </div>
+              )}
+
+              {notice && (
+                <div className="border border-[#C6A46A]/50 bg-[#F7F5EF] p-3 text-xs text-[#171916]">
+                  {notice}
+                </div>
+              )}
+
+              <Button type="submit" variant="primary" size="lg" className="w-full" isLoading={isSubmitting}>
+                Sign In
+              </Button>
+            </form>
+          )}
+
+          {mode === 'forgot-email' && (
+            <form onSubmit={handleForgotSubmit} className="mt-6 space-y-4" noValidate>
+              <Input
+                label="Email"
+                type="email"
+                autoComplete="email"
+                value={resetEmail}
+                onChange={(e) => setResetEmail(e.target.value)}
+              />
+
+              {error && (
+                <div role="alert" className="border border-red-300 bg-red-50 p-3 text-xs text-red-800">
+                  {error}
+                </div>
+              )}
+
+              {notice && (
+                <div className="border border-[#C6A46A]/50 bg-[#F7F5EF] p-3 text-xs text-[#171916]">
+                  {notice}
+                </div>
+              )}
+
+              <Button type="submit" variant="primary" size="lg" className="w-full" isLoading={resetSubmitting}>
+                Send Reset Code
+              </Button>
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setNotice(null);
+                    setMode('login');
+                  }}
+                  className="text-xs font-medium text-[#5B4632] underline hover:text-[#171916]"
+                >
+                  Back to Sign In
+                </button>
               </div>
-            )}
+            </form>
+          )}
 
-            <Button type="submit" variant="primary" size="lg" className="w-full" isLoading={isSubmitting}>
-              Sign In
-            </Button>
-          </form>
+          {mode === 'forgot-reset' && (
+            <form onSubmit={handleResetSubmit} className="mt-6 space-y-4" noValidate>
+              <Input
+                label="Reset Code"
+                type="text"
+                value={resetToken}
+                onChange={(e) => setResetToken(e.target.value)}
+              />
+              <Input
+                label="New Password"
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+              <Input
+                label="Confirm New Password"
+                type="password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+
+              {error && (
+                <div role="alert" className="border border-red-300 bg-red-50 p-3 text-xs text-red-800">
+                  {error}
+                </div>
+              )}
+
+              {notice && (
+                <div className="border border-[#C6A46A]/50 bg-[#F7F5EF] p-3 text-xs text-[#171916]">
+                  {notice}
+                </div>
+              )}
+
+              <Button type="submit" variant="primary" size="lg" className="w-full" isLoading={resetSubmitting}>
+                Reset Password
+              </Button>
+
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setNotice(null);
+                    setMode('login');
+                  }}
+                  className="text-xs font-medium text-[#5B4632] underline hover:text-[#171916]"
+                >
+                  Back to Sign In
+                </button>
+              </div>
+            </form>
+          )}
 
           <p className="mt-6 text-center text-xs text-[#343832]">
             New to AUREVA?{' '}

@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { RefreshCw, ShieldCheck } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { adminApi, getAdminToken, type SuperPermissionsData } from '@/services/api/admin.api';
 import { PageHead } from '@/components/common/PageHead';
 import { Badge } from '@/components/ui/Badge';
@@ -84,18 +84,11 @@ export function SuperRolesPage() {
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Roles & Permissions — Super Admin" description="Role permission matrix and system status" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0D0] pb-5">
-          <div>
-            <p className="flex items-center gap-2 text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Super Admin · System
-            </p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Roles &amp; Permissions</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">
-              Seeded defaults: Super roles hold every permission; Operations roles hold daily-operations modules
-              (no user management, CMS, analytics, audit or delete actions). Server-side scope checks remain the
-              enforcement layer.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[#5B4632]">
+            Super roles hold every permission; Operations roles hold daily-operations modules. Server-side scope
+            checks remain the enforcement layer.
+          </p>
           <button
             type="button"
             onClick={() => loadData().catch(() => {})}

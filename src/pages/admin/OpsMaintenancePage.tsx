@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, RefreshCw, Search, Wrench } from 'lucide-react';
+import { Plus, RefreshCw, Search } from 'lucide-react';
 import { adminApi, getAdminToken, type SuperUser } from '@/services/api/admin.api';
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy } from '@/utils/date';
 import { PageHead } from '@/components/common/PageHead';
+import { DateInput } from '@/components/ui/DateInput';
+import { useActiveVilla } from '@/hooks/useActiveVilla';
 import { Badge } from '@/components/ui/Badge';
 
 type OpsMaintenanceRequest = Awaited<ReturnType<typeof adminApi.getOpsMaintenance>>['requests'][number];
@@ -28,6 +30,7 @@ const fieldSelectClass =
 
 export function OpsMaintenancePage() {
   const navigate = useNavigate();
+  const { villaName } = useActiveVilla();
   const [searchParams] = useSearchParams();
   const [requests, setRequests] = useState<OpsMaintenanceRequest[]>([]);
   const [properties, setProperties] = useState<OpsProperty[]>([]);
@@ -104,6 +107,7 @@ export function OpsMaintenancePage() {
     const q = search.trim().toLowerCase();
     return requests.filter(
       (r) =>
+        r.property_name.toLowerCase() === villaName.toLowerCase() &&
         (statusFilter === 'All' || r.status === statusFilter) &&
         (!q ||
           r.title.toLowerCase().includes(q) ||
@@ -112,7 +116,7 @@ export function OpsMaintenancePage() {
           (r.room_name ?? '').toLowerCase().includes(q) ||
           (r.assignee_name ?? '').toLowerCase().includes(q))
     );
-  }, [requests, search, statusFilter]);
+  }, [requests, search, statusFilter, villaName]);
 
   const openCount = requests.filter((r) => r.status !== 'Verified').length;
   const roomsForDraftProperty = rooms.filter((room) => room.property_id === draft.property_id);
@@ -192,14 +196,8 @@ export function OpsMaintenancePage() {
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Maintenance — Operations" description="Maintenance requests across all villas" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0D0] pb-5">
-          <div>
-            <p className="flex items-center gap-2 text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">
-              <Wrench className="h-4 w-4" aria-hidden="true" /> Operations Admin
-            </p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Maintenance</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">{openCount} open request(s) across all villas.</p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[#5B4632]">{openCount} open request(s) across all villas.</p>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -346,10 +344,9 @@ export function OpsMaintenancePage() {
               </label>
               <label className={fieldLabelClass}>
                 Due Date
-                <input
-                  type="date"
+                <DateInput
                   value={draft.due_date}
-                  onChange={(e) => setDraft((d) => ({ ...d, due_date: e.target.value }))}
+                  onChange={(iso) => setDraft((d) => ({ ...d, due_date: iso }))}
                   className={fieldInputClass}
                 />
               </label>

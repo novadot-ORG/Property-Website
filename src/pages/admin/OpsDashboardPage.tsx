@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { adminApi, getAdminToken, type SuperReservation } from '@/services/api/admin.api';
 import { PageHead } from '@/components/common/PageHead';
+import { useActiveVilla } from '@/hooks/useActiveVilla';
 import { Badge } from '@/components/ui/Badge';
 import { formatDateDdMmYyyy, formatDateTimeDdMmYyyy, todayDdMmYyyy } from '@/utils/date';
 
@@ -28,7 +29,10 @@ function isActiveBooking(b: SuperReservation): boolean {
 }
 
 export function OpsDashboardPage() {
+  const [searchParams] = useSearchParams();
+  const activeVilla = searchParams.get('villa') || '';
   const navigate = useNavigate();
+  const { villaName } = useActiveVilla();
   const [dashboard, setDashboard] = useState<OpsDashboardData | null>(null);
   const [bookings, setBookings] = useState<SuperReservation[]>([]);
   const [alerts, setAlerts] = useState<OpsAlert[]>([]);
@@ -85,14 +89,16 @@ export function OpsDashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [loadAll, navigate]);
+  }, [loadAll, navigate, activeVilla]);
 
   const todayIso = new Date().toISOString().slice(0, 10);
-  const arrivalsToday = bookings.filter((b) => b.check_in === todayIso && isActiveBooking(b));
-  const departuresToday = bookings.filter((b) => b.check_out === todayIso && isActiveBooking(b));
-  const pendingHousekeeping = housekeeping.filter((t) => t.status !== 'Room Ready');
-  const openAlerts = alerts.filter((a) => a.status !== 'Resolved');
-  const openMaintenance = maintenance.filter((m) => m.status !== 'Verified');
+  const isActiveVilla = (name?: string | null) => (name ?? '').toLowerCase() === villaName.toLowerCase();
+  const villaBookings = bookings.filter((b) => isActiveVilla(b.property_name));
+  const arrivalsToday = villaBookings.filter((b) => b.check_in === todayIso && isActiveBooking(b));
+  const departuresToday = villaBookings.filter((b) => b.check_out === todayIso && isActiveBooking(b));
+  const pendingHousekeeping = housekeeping.filter((t) => isActiveVilla(t.property_name) && t.status !== 'Room Ready');
+  const openAlerts = alerts.filter((a) => isActiveVilla(a.property_name) && a.status !== 'Resolved');
+  const openMaintenance = maintenance.filter((m) => isActiveVilla(m.property_name) && m.status !== 'Verified');
   // The same fault must never repeat — collapse identical open requests to one entry.
   const uniqueOpenMaintenance = Array.from(
     new Map(
@@ -208,14 +214,8 @@ export function OpsDashboardPage() {
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Operations Dashboard — AUREVA" description="Today's villa operations at a glance" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0D0] pb-5">
-          <div>
-            <p className="text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">Operations Admin</p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Today&apos;s Operations</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">
-              {todayDdMmYyyy()}
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#9A5A17]">{todayDdMmYyyy()}</p>
           <button
             type="button"
             onClick={() => loadAll()}

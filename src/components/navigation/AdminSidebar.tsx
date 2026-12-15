@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { CARETAKER_PROFILES } from '@/data/caretakerData';
+import { ACTIVE_VILLA_STORAGE_KEY } from '@/hooks/useActiveVilla';
 import {
   AlertTriangle,
   ArrowUpRight,
-  BedDouble,
+  ChevronDown,
   Boxes,
   Building2,
   CalendarDays,
@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LogOut,
   Megaphone,
+  MessageSquare,
   PanelLeft,
   Plus,
   PoundSterling,
@@ -23,6 +24,7 @@ import {
   Star,
   UserPlus,
   Users,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
@@ -79,16 +81,10 @@ function buildMenuGroups(scope: AdminScope): SidebarGroupDef[] {
         items: [
           {
             id: 'super-alerts',
-            label: 'Ops Alerts',
+            label: 'Alerts Overview',
             to: '/admin/super?tab=alerts',
             icon: AlertTriangle,
             badgeKey: 'alerts',
-          },
-          {
-            id: 'super-staff',
-            label: 'Staff & Checklists',
-            to: '/admin/super?tab=staff',
-            icon: ClipboardCheck,
           },
         ],
       },
@@ -114,7 +110,7 @@ function buildMenuGroups(scope: AdminScope): SidebarGroupDef[] {
         { id: 'ops-dashboard', label: 'Dashboard', to: '/admin/operations/dashboard', icon: LayoutDashboard },
         {
           id: 'ops-reservations',
-          label: 'Reservations',
+          label: 'Booking',
           to: '/admin/operations/bookings',
           icon: CalendarDays,
           badgeKey: 'bookings',
@@ -125,9 +121,15 @@ function buildMenuGroups(scope: AdminScope): SidebarGroupDef[] {
           to: '/admin/operations/housekeeping',
           icon: ClipboardCheck,
         },
+        {
+          id: 'ops-maintenance',
+          label: 'Maintenance',
+          to: '/admin/operations/maintenance',
+          icon: Wrench,
+        },
         { id: 'ops-laundry', label: 'Laundry', to: '/admin/operations/laundry', icon: Shirt },
         { id: 'ops-inventory', label: 'Inventory', to: '/admin/operations/inventory', icon: Boxes },
-        { id: 'ops-my-villa', label: 'My Villa Workspace', to: '/admin/operations', icon: Home },
+        { id: 'ops-finance', label: 'Payments', to: '/admin/operations/finance', icon: PoundSterling },
         {
           id: 'ops-alerts',
           label: 'Alerts',
@@ -146,15 +148,11 @@ function buildQuickActions(scope: AdminScope): QuickActionDef[] {
       { label: 'New Booking', to: '/admin/super?tab=bookings&action=new-booking', icon: CalendarDays },
       { label: 'New User', to: '/admin/super?tab=users&action=new-user', icon: UserPlus },
       { label: 'View Properties', to: '/admin/super?tab=properties', icon: Building2 },
-      { label: 'Public Villas', to: ROUTES.villas, icon: ArrowUpRight },
     ];
   }
   return [
     { label: 'New Checklist Task', to: '/admin/operations?tab=my-villa&action=new-task', icon: ClipboardCheck },
-    { label: 'New Room', to: '/admin/operations/rooms?action=new-room', icon: BedDouble },
     { label: 'New Laundry Record', to: '/admin/operations/laundry?action=new-record', icon: Shirt },
-    { label: 'View Bookings', to: '/admin/operations/bookings', icon: CalendarDays },
-    { label: 'View Alerts', to: '/admin/operations?tab=alerts', icon: AlertTriangle },
   ];
 }
 
@@ -199,6 +197,7 @@ export function AdminSidebar({
   userName,
 }: AdminSidebarProps) {
   const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   const currentPath = `${pathname}${search}`;
   const [query, setQuery] = useState('');
   const [quickOpen, setQuickOpen] = useState(false);
@@ -221,6 +220,33 @@ export function AdminSidebar({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [profileOpen]);
+
+  const [switcherVillas, setSwitcherVillas] = useState<Array<{ id: string; name: string }>>([]);
+
+  // Villa switcher options come from the signed-in account's database
+  // assignment (Operations) or all properties (Super preview).
+  useEffect(() => {
+    if (scope !== 'operations') return;
+    let cancelled = false;
+    adminApi
+      .me()
+      .then(async (res) => {
+        if (cancelled) return;
+        const assigned = res.user.assignedVillas ?? [];
+        if (assigned.length > 1) {
+          setSwitcherVillas(assigned.map((v) => ({ id: v.id, name: v.name })));
+          return;
+        }
+        if (res.user.roles.some((r) => r.scope === 'super')) {
+          const props = await adminApi.getOpsProperties();
+          if (!cancelled) setSwitcherVillas(props.properties.map((p) => ({ id: p.id, name: p.name })));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [scope]);
 
   const groups = useMemo(() => buildMenuGroups(scope), [scope]);
   const quickActions = useMemo(() => buildQuickActions(scope), [scope]);
@@ -427,30 +453,59 @@ export function AdminSidebar({
           }`}
         >
           <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-          {!collapsed && 'Quick Actions'}
+          {!collapsed && (
+            <>
+              <span>Quick Actions</span>
+              <ChevronDown
+                className={`ml-auto h-3.5 w-3.5 transition-transform ${quickOpen ? 'rotate-180' : ''}`}
+                aria-hidden="true"
+              />
+            </>
+          )}
         </button>
         {quickActionsMenu}
       </div>
 
-      {scope === 'operations' && !collapsed && (CARETAKER_PROFILES[0]?.assignedVillas.length ?? 0) > 1 && (
+      {scope === 'operations' && switcherVillas.length > 1 && (
         <div className="border-b border-[#EAE0D0] bg-[#FAF6EE]/80 px-3 py-2.5">
           <label
             htmlFor="sidebar-villa-switcher"
-            className="block text-[10px] font-semibold uppercase tracking-wider text-[#9A5A17]"
+            className={`text-[10px] font-semibold uppercase tracking-wider text-[#9A5A17] ${collapsed ? 'sr-only' : 'block'}`}
           >
             Active Villa Workspace
           </label>
           <select
             id="sidebar-villa-switcher"
-            value={new URLSearchParams(location.search).get('villa') || CARETAKER_PROFILES[0]!.assignedVillas[0]!.id}
+            title="Active Villa Workspace"
+            aria-label="Active Villa Workspace"
+            value={
+              (() => {
+                const param = new URLSearchParams(location.search).get('villa');
+                if (param && switcherVillas.some((v) => v.id === param)) return param;
+                try {
+                  const stored = localStorage.getItem(ACTIVE_VILLA_STORAGE_KEY);
+                  if (stored && switcherVillas.some((v) => v.id === stored)) return stored;
+                } catch {
+                  // ignore storage errors
+                }
+                return switcherVillas[0]?.id || '';
+              })()
+            }
             onChange={(e) => {
+              try {
+                localStorage.setItem(ACTIVE_VILLA_STORAGE_KEY, e.target.value);
+              } catch {
+                // ignore storage errors
+              }
               const params = new URLSearchParams(location.search);
               params.set('villa', e.target.value);
               navigate(`${location.pathname}?${params.toString()}`);
             }}
-            className="mt-1 w-full cursor-pointer rounded-lg border border-[#D5B77A] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#241B13] shadow-xs focus:border-[#5B4632] focus:outline-none"
+            className={`mt-1 w-full cursor-pointer rounded-lg border border-[#D5B77A] bg-white shadow-xs focus:border-[#5B4632] focus:outline-none ${
+              collapsed ? 'px-1 py-1.5 text-[10px]' : 'px-2.5 py-1.5 text-xs font-semibold text-[#241B13]'
+            }`}
           >
-            {CARETAKER_PROFILES[0]!.assignedVillas.map((v) => (
+            {switcherVillas.map((v) => (
               <option key={v.id} value={v.id}>
                 {v.name} ({v.id})
               </option>

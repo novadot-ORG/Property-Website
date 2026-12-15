@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { MessagesSquare, RefreshCw, Send } from 'lucide-react';
+import { RefreshCw, Send } from 'lucide-react';
 import { adminApi, getAdminToken, type OpsConversation } from '@/services/api/admin.api';
 import { PageHead } from '@/components/common/PageHead';
 import { formatDateTimeDdMmYyyy } from '@/utils/date';
@@ -118,14 +118,7 @@ export function OpsGuestServicesPage() {
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Guest Services — Operations" description="Guest and villa conversation threads" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0D0] pb-5">
-          <div>
-            <p className="flex items-center gap-2 text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">
-              <MessagesSquare className="h-4 w-4" aria-hidden="true" /> Operations Admin
-            </p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Guest Services</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">Villa conversation threads with the operations team.</p>
-          </div>
+        <div className="flex flex-wrap items-center justify-end gap-3">
           <button
             type="button"
             onClick={() => handleRefresh().catch(() => {})}

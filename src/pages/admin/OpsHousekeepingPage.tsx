@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ClipboardCheck, RefreshCw, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { adminApi, getAdminToken } from '@/services/api/admin.api';
 import { PageHead } from '@/components/common/PageHead';
+import { useActiveVilla } from '@/hooks/useActiveVilla';
 import { formatDateTimeDdMmYyyy } from '@/utils/date';
 import { Badge } from '@/components/ui/Badge';
 
@@ -34,6 +35,7 @@ const INSPECTION_TASK_TYPES = ['Arrival Preparation', 'Final Inspection'];
 
 export function OpsHousekeepingPage() {
   const navigate = useNavigate();
+  const { villaName } = useActiveVilla();
   const [tasks, setTasks] = useState<OpsHousekeepingTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +89,7 @@ export function OpsHousekeepingPage() {
     const q = search.trim().toLowerCase();
     const filtered = tasks.filter(
       (t) =>
+        t.property_name.toLowerCase() === villaName.toLowerCase() &&
         (statusFilter === 'All' || t.status === statusFilter) &&
         (!q ||
           t.task_type.toLowerCase().includes(q) ||
@@ -102,8 +105,6 @@ export function OpsHousekeepingPage() {
     });
   }, [tasks, search, statusFilter]);
 
-  const pendingCount = tasks.filter((t) => !DONE_STATUSES.includes(t.status)).length;
-  const readyCount = tasks.filter((t) => t.status === 'Room Ready').length;
 
   const handlePatch = async (task: OpsHousekeepingTask, payload: { status?: string; checklist_completed?: boolean }) => {
     setActingTaskId(task.id);

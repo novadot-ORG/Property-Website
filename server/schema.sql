@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS Users (
   full_name TEXT NOT NULL,
   department TEXT,
   mobile TEXT,
+  villa_id TEXT REFERENCES Properties(id),
+  reset_token TEXT,
+  reset_expires_at TEXT,
   is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -35,6 +38,13 @@ CREATE TABLE IF NOT EXISTS UserRoles (
   user_id TEXT NOT NULL REFERENCES Users(id) ON DELETE CASCADE,
   role_id TEXT NOT NULL REFERENCES Roles(id) ON DELETE CASCADE,
   PRIMARY KEY (user_id, role_id)
+);
+
+CREATE TABLE IF NOT EXISTS UserVillaAssignments (
+  user_id TEXT NOT NULL REFERENCES Users(id) ON DELETE CASCADE,
+  villa_id TEXT NOT NULL REFERENCES Properties(id) ON DELETE CASCADE,
+  assigned_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, villa_id)
 );
 
 CREATE TABLE IF NOT EXISTS Properties (
@@ -237,6 +247,7 @@ CREATE TABLE IF NOT EXISTS Reservations (
   id TEXT PRIMARY KEY,
   property_id TEXT NOT NULL REFERENCES Properties(id) ON DELETE CASCADE,
   guest_id TEXT NOT NULL REFERENCES Guests(id),
+  room_id TEXT REFERENCES Rooms(id),
   check_in TEXT NOT NULL,
   check_out TEXT NOT NULL,
   check_in_time TEXT,
@@ -280,6 +291,9 @@ CREATE TABLE IF NOT EXISTS AuditLogs (
   entity_type TEXT NOT NULL,
   entity_id TEXT,
   details TEXT,
+  villa_id TEXT REFERENCES Properties(id),
+  previous_value TEXT,
+  new_value TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -305,6 +319,7 @@ CREATE TABLE IF NOT EXISTS PurchaseOrders (
   id TEXT PRIMARY KEY,
   supplier_id TEXT NOT NULL REFERENCES Suppliers(id),
   item_id TEXT NOT NULL REFERENCES InventoryItems(id),
+  property_id TEXT REFERENCES Properties(id),
   quantity INTEGER NOT NULL CHECK (quantity > 0),
   total_cost_gbp REAL NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'Ordered' CHECK (status IN ('Requested', 'Approved', 'Ordered', 'Delayed', 'Delivered')),

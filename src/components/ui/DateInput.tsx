@@ -45,9 +45,31 @@ function todayIso(): string {
 
 function digitsToDisplay(raw: string): string {
   const digits = raw.replace(/\D/g, '').slice(0, 8);
-  if (digits.length <= 2) return digits;
-  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+  let dd = digits.slice(0, 2);
+  if (dd.length === 2) {
+    const dayNum = Number(dd);
+    if (dayNum > 31) dd = '31';
+    else if (dayNum === 0) dd = '01';
+  }
+  if (digits.length <= 2) return dd;
+
+  let mm = digits.slice(2, 4);
+  if (mm.length === 2) {
+    const monthNum = Number(mm);
+    if (monthNum > 12) mm = '12';
+    else if (monthNum === 0) mm = '01';
+  }
+  if (digits.length <= 4) return `${dd}/${mm}`;
+
+  let yyyy = digits.slice(4, 8);
+  if (yyyy.length === 4) {
+    const currentYear = new Date().getFullYear();
+    const maxYear = currentYear + 3;
+    const yearNum = Number(yyyy);
+    if (yearNum < currentYear) yyyy = String(currentYear);
+    else if (yearNum > maxYear) yyyy = String(maxYear);
+  }
+  return `${dd}/${mm}/${yyyy}`;
 }
 
 function displayToIso(display: string): string | null {
@@ -187,8 +209,12 @@ export function DateInput({ id, value, onChange, min, disabledRanges, className 
           id={id}
           type="text"
           inputMode="numeric"
+          autoComplete="off"
           maxLength={10}
           value={text}
+          onClick={() => {
+            if (!open) openCalendar();
+          }}
           onChange={(e) => handleTextChange(e.target.value)}
           placeholder="DD/MM/YYYY"
           aria-label={id === 'booking-checkin' ? 'Check-in date' : 'Check-out date'}

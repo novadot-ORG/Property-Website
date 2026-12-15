@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { seedOperationsMaster } from './seedOperationsMaster.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.join(__dirname, 'aureva.db');
@@ -44,6 +45,15 @@ export function initDatabase() {
   if (!userColumns.includes('mobile')) {
     db.exec('ALTER TABLE Users ADD COLUMN mobile TEXT');
   }
+  if (!userColumns.includes('villa_id')) {
+    db.exec('ALTER TABLE Users ADD COLUMN villa_id TEXT REFERENCES Properties(id)');
+  }
+  if (!userColumns.includes('reset_token')) {
+    db.exec('ALTER TABLE Users ADD COLUMN reset_token TEXT');
+  }
+  if (!userColumns.includes('reset_expires_at')) {
+    db.exec('ALTER TABLE Users ADD COLUMN reset_expires_at TEXT');
+  }
   const reservationColumns = db.prepare('PRAGMA table_info(Reservations)').all().map((c) => c.name);
   if (!reservationColumns.includes('check_in_time')) {
     db.exec('ALTER TABLE Reservations ADD COLUMN check_in_time TEXT');
@@ -57,10 +67,87 @@ export function initDatabase() {
   if (!reservationColumns.includes('children_count')) {
     db.exec('ALTER TABLE Reservations ADD COLUMN children_count INTEGER');
   }
+  if (!reservationColumns.includes('room_id')) {
+    db.exec('ALTER TABLE Reservations ADD COLUMN room_id TEXT REFERENCES Rooms(id)');
+  }
+  const auditColumns = db.prepare('PRAGMA table_info(AuditLogs)').all().map((c) => c.name);
+  for (const [column, definition] of [
+    ['villa_id', 'TEXT REFERENCES Properties(id)'],
+    ['previous_value', 'TEXT'],
+    ['new_value', 'TEXT'],
+  ]) {
+    if (!auditColumns.includes(column)) {
+      db.exec(`ALTER TABLE AuditLogs ADD COLUMN ${column} ${definition}`);
+    }
+  }
   const housekeepingColumns = db.prepare('PRAGMA table_info(HousekeepingTasks)').all().map((c) => c.name);
   if (!housekeepingColumns.includes('inspection_status')) {
     db.exec('ALTER TABLE HousekeepingTasks ADD COLUMN inspection_status TEXT');
   }
+  const purchaseOrderColumns = db.prepare('PRAGMA table_info(PurchaseOrders)').all().map((c) => c.name);
+  if (!purchaseOrderColumns.includes('property_id')) {
+    db.exec('ALTER TABLE PurchaseOrders ADD COLUMN property_id TEXT REFERENCES Properties(id)');
+  }
+
+  // Ensure 9 Operations Manager logins (2 villas per login across all 18 villas) exist.
+  const opsManagers = [
+    ['usr-ops-1', 'ops1@aureva.co.uk', 'Arthur Pendelton'],
+    ['usr-ops-2', 'ops2@aureva.co.uk', 'Clara Higgins'],
+    ['usr-ops-3', 'ops3@aureva.co.uk', 'Hannah Mercer'],
+    ['usr-ops-4', 'ops4@aureva.co.uk', 'Liam Vance'],
+    ['usr-ops-5', 'ops5@aureva.co.uk', 'Oliver Bennett'],
+    ['usr-ops-6', 'ops6@aureva.co.uk', 'Eleanor Shaw'],
+    ['usr-ops-7', 'ops7@aureva.co.uk', 'Julian Brooks'],
+    ['usr-ops-8', 'ops8@aureva.co.uk', 'Beatrice Hayes'],
+    ['usr-ops-9', 'ops9@aureva.co.uk', 'Sebastian Cole'],
+  ];
+  const insertOpsUser = db.prepare(
+    'INSERT OR IGNORE INTO Users (id, email, password_hash, full_name, department, is_active) VALUES (?, ?, ?, ?, ?, 1)'
+  );
+  const insertOpsRole = db.prepare('INSERT OR IGNORE INTO UserRoles (user_id, role_id) VALUES (?, ?)');
+  const opsHash = hashPassword('Operations123!');
+  for (const [id, email, name] of opsManagers) {
+    insertOpsUser.run(id, email, opsHash, name, 'Operations');
+    insertOpsRole.run(id, 'role-ops-mgr');
+  }
+
+  // Login-based villa assignment defaults (Super Admin can reassign anyone in
+  // Users & Permissions). Applies only where no assignment exists yet; on a
+  // fresh database the seed inserts below set these directly.
+  const defaultVillaByUserId = {
+    'usr-ops': 'VILLA-01',
+    'usr-inv': 'VILLA-11',
+    'usr-hk': 'VILLA-01',
+    'usr-tech': 'VILLA-02',
+    'usr-ops-1': 'VILLA-01',
+    'usr-ops-2': 'VILLA-02',
+    'usr-ops-3': 'VILLA-03',
+    'usr-ops-4': 'VILLA-04',
+    'usr-ops-5': 'VILLA-05',
+    'usr-ops-6': 'VILLA-06',
+    'usr-ops-7': 'VILLA-07',
+    'usr-ops-8': 'VILLA-08',
+    'usr-ops-9': 'VILLA-09',
+  };
+  for (const [userId, villaId] of Object.entries(defaultVillaByUserId)) {
+    if (db.prepare('SELECT id FROM Properties WHERE id = ?').get(villaId)) {
+      db.prepare('UPDATE Users SET villa_id = ? WHERE id = ? AND villa_id IS NULL').run(villaId, userId);
+    }
+  }
+
+  // Ensure realistic unique sample operational data for Bibury Mill House (VILLA-07).
+  db.prepare(
+    `INSERT OR IGNORE INTO Rooms (id, property_id, name, room_type, max_occupancy, cleaning_status, inventory_status, maintenance_status, next_guest_arrival, last_inspection)
+     VALUES ('ROOM-07-01', 'VILLA-07', 'Riverfront Master Suite', 'Master Suite', 2, 'Cleaning Started', 'Healthy', 'Healthy', '2026-12-16', '2026-12-14')`
+  ).run();
+  db.prepare(
+    `INSERT OR IGNORE INTO HousekeepingTasks (id, property_id, room_id, task_type, status, assigned_to, due_date, checklist_completed)
+     VALUES ('HK-V7-01', 'VILLA-07', 'ROOM-07-01', 'Turnover Clean', 'Cleaning Started', 'usr-ops-4', '2026-12-16', 0)`
+  ).run();
+  db.prepare(
+    `INSERT OR IGNORE INTO Alerts (id, property_id, room_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
+     VALUES ('ALT-V7-01', 'VILLA-07', 'ROOM-07-01', 'Maintenance', 'v7-cedar-tub', 'Cedar Hot Tub heater temperature check due before arrival', 'Inspection Due', 'MEDIUM', 'usr-ops-4', 'Open', '2026-12-16')`
+  ).run();
   if (!housekeepingColumns.includes('inspection_notes')) {
     db.exec('ALTER TABLE HousekeepingTasks ADD COLUMN inspection_notes TEXT');
   }
@@ -90,14 +177,14 @@ export function initDatabase() {
     for (const r of roles) insertRole.run(...r);
 
     const users = [
-      ['usr-ops', 'ops@aureva.co.uk', hashPassword('Operations123!'), 'Arthur Pendelton', 'Operations', 1],
-      ['usr-inv', 'inventory@aureva.co.uk', hashPassword('Operations123!'), 'Clara Higgins', 'Inventory', 1],
-      ['usr-hk', 'housekeeping@aureva.co.uk', hashPassword('Operations123!'), 'Hannah Mercer', 'Housekeeping', 1],
-      ['usr-tech', 'tech@aureva.co.uk', hashPassword('Operations123!'), 'Liam Vance', 'Maintenance', 1],
-      ['usr-super', 'super@aureva.co.uk', hashPassword('SuperAdmin123!'), 'Victoria Sterling', 'Executive', 1],
+      ['usr-ops', 'ops@aureva.co.uk', hashPassword('Operations123!'), 'Arthur Pendelton', 'Operations', 1, 'VILLA-01'],
+      ['usr-inv', 'inventory@aureva.co.uk', hashPassword('Operations123!'), 'Clara Higgins', 'Inventory', 1, 'VILLA-11'],
+      ['usr-hk', 'housekeeping@aureva.co.uk', hashPassword('Operations123!'), 'Hannah Mercer', 'Housekeeping', 1, 'VILLA-01'],
+      ['usr-tech', 'tech@aureva.co.uk', hashPassword('Operations123!'), 'Liam Vance', 'Maintenance', 1, 'VILLA-02'],
+      ['usr-super', 'super@aureva.co.uk', hashPassword('SuperAdmin123!'), 'Victoria Sterling', 'Executive', 1, null],
     ];
     const insertUser = db.prepare(
-      'INSERT INTO Users (id, email, password_hash, full_name, department, is_active) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO Users (id, email, password_hash, full_name, department, is_active, villa_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
     for (const u of users) insertUser.run(...u);
 
@@ -220,4 +307,7 @@ export function initDatabase() {
       'MSG-1', 'CONV-VILLA01', 'usr-hk', 'Five towels are required in Room 01. Only three are available.'
     );
   });
+
+
+  seedOperationsMaster(db, hashPassword);
 }

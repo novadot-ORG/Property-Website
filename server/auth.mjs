@@ -63,7 +63,11 @@ export function verifyToken(token) {
 
 export function getUserWithRoles(userId) {
   const user = db
-    .prepare('SELECT id, email, full_name, department, mobile, is_active FROM Users WHERE id = ?')
+    .prepare(
+      `SELECT u.id, u.email, u.full_name, u.department, u.mobile, u.is_active, u.villa_id, p.name AS villa_name
+       FROM Users u LEFT JOIN Properties p ON p.id = u.villa_id
+       WHERE u.id = ?`
+    )
     .get(userId);
   if (!user || !user.is_active) return null;
   const roles = db
@@ -73,7 +77,15 @@ export function getUserWithRoles(userId) {
        WHERE ur.user_id = ?`
     )
     .all(userId);
-  return { ...user, roles };
+  const assignedVillas = db
+    .prepare(
+      `SELECT p.id, p.name, p.region FROM UserVillaAssignments uva
+       JOIN Properties p ON p.id = uva.villa_id
+       WHERE uva.user_id = ?
+       ORDER BY p.id ASC`
+    )
+    .all(userId);
+  return { ...user, roles, assignedVillas };
 }
 
 export function authenticateRequest(req) {
@@ -93,4 +105,21 @@ export function hasScope(user, requiredScope) {
     return user.roles.some((r) => r.scope === 'super');
   }
   return false;
+}
+
+export function canAccessVilla(user, villaId) {
+  if (!user || !villaId) return false;
+  if (hasScope(user, 'super')) return true;
+  return Array.isArray(user.assignedVillas) && user.assignedVillas.some((v) => v.id === villaId);
+}
+
+export function resolveAuthorizedVillaId(user, requestedVillaId) {
+  if (requestedVillaId) {
+    if (!canAccessVilla(user, requestedVillaId)) {
+      return { authorized: false, villaId: null };
+    }
+    return { authorized: true, villaId: requestedVillaId };
+  }
+  const fallback = user?.assignedVillas?.[0]?.id ?? user?.villa_id ?? null;
+  return { authorized: Boolean(fallback), villaId: fallback };
 }

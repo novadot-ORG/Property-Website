@@ -1,18 +1,43 @@
 const API_BASE = 'http://localhost:4000/api';
-const TOKEN_KEY = 'aureva_admin_token';
+function activeTokenKey(): string {
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin/operations')) {
+    return 'aureva_ops_token';
+  }
+  return 'aureva_super_token';
+}
 
 export function getAdminToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return localStorage.getItem(activeTokenKey());
 }
 
 export function setAdminToken(token: string | null) {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
+  const key = activeTokenKey();
+  if (token) localStorage.setItem(key, token);
+  else localStorage.removeItem(key);
+}
+
+function withOpsVillaScope(path: string, method?: string): string {
+  if (
+    typeof window === 'undefined' ||
+    !window.location.pathname.startsWith('/admin/operations') ||
+    !path.startsWith('/ops/') ||
+    (method && method !== 'GET') ||
+    path.includes('property_id=')
+  ) {
+    return path;
+  }
+  const villaId =
+    new URLSearchParams(window.location.search).get('villa') ||
+    window.localStorage.getItem('aureva_active_villa_id') ||
+    '';
+  if (!villaId) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}property_id=${encodeURIComponent(villaId)}`;
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getAdminToken();
-  const res = await fetch(`${API_BASE}${path}`, {
+  const scopedPath = withOpsVillaScope(path, options.method);
+  const res = await fetch(`${API_BASE}${scopedPath}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -32,6 +57,11 @@ export interface AdminUser {
   email: string;
   full_name: string;
   department: string;
+  mobile?: string | null;
+  villa_id?: string | null;
+  villa_ids?: string[];
+  villa_name?: string | null;
+  assignedVillas?: Array<{ id: string; name: string; region?: string }>;
   roles: Array<{ id: string; name: string; scope: 'operations' | 'super' }>;
 }
 
@@ -53,6 +83,7 @@ export const adminApi = {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
+  getOpsReservationAudit: (id: string) => request<{ audits: OpsAuditEntry[] }>(`/ops/reservations/${id}/audit`),
   getOpsGuests: () => request<{ guests: OpsGuest[] }>('/ops/guests'),
   getOpsFinance: () => request<OpsFinanceData>('/ops/finance'),
   recordOpsPayment: (id: string, paidGbp: number) =>
@@ -428,7 +459,12 @@ export const adminApi = {
         full_name: string | null;
         action: string;
         entity_type: string;
+        entity_id: string | null;
         details: string;
+        villa_id: string | null;
+        villa_name: string | null;
+        previous_value: string | null;
+        new_value: string | null;
         created_at: string;
       }>;
       housekeepingTasks: Array<{
@@ -469,6 +505,7 @@ export const adminApi = {
     department?: string;
     mobile?: string;
     role_id?: string;
+    villa_id?: string | null;
   }) =>
     request<{ ok: true; id: string }>('/super/users', {
       method: 'POST',
@@ -484,6 +521,7 @@ export const adminApi = {
       is_active?: boolean;
       password?: string;
       role_id?: string | null;
+      villa_id?: string | null;
     }
   ) =>
     request<{ ok: true }>(`/super/users/${id}`, {
@@ -634,6 +672,8 @@ export interface SuperUser {
   full_name: string;
   department: string | null;
   mobile: string | null;
+  villa_id: string | null;
+  villa_name: string | null;
   is_active: number;
   created_at: string;
   role_ids: string[];
@@ -661,6 +701,7 @@ export interface OpsPurchaseOrder {
   supplier_id: string;
   supplier_name: string;
   item_id: string;
+  property_id?: string | null;
   item_name: string;
   item_unit?: string;
   quantity: number;
@@ -765,10 +806,26 @@ export interface SuperPropertyDetail {
   };
 }
 
+export interface OpsAuditEntry {
+  id: string;
+  user_id: string | null;
+  user_name: string | null;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  details: string | null;
+  villa_id: string | null;
+  previous_value: string | null;
+  new_value: string | null;
+  created_at: string;
+}
+
 export interface SuperReservation {
   id: string;
   property_id: string;
   guest_id: string;
+  room_id?: string | null;
+  room_name?: string | null;
   check_in: string;
   check_out: string;
   check_in_time?: string | null;

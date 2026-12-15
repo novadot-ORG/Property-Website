@@ -149,13 +149,7 @@ export function SuperDashboardPage() {
       <PageHead title="Executive Dashboard — Super Admin" description="Business overview at a glance" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">Super Admin</p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Executive Dashboard</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">
-              {todayDdMmYyyy()}
-            </p>
-          </div>
+          <p className="text-xs font-medium uppercase tracking-[0.18em] text-[#9A5A17]">{todayDdMmYyyy()}</p>
           <button
             type="button"
             onClick={() => loadAll()}

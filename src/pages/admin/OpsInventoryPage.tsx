@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Boxes, Plus, RefreshCw, Search } from 'lucide-react';
+import { Plus, RefreshCw, Search } from 'lucide-react';
 import {
   adminApi,
   getAdminToken,
@@ -10,6 +10,8 @@ import {
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy } from '@/utils/date';
 import { PageHead } from '@/components/common/PageHead';
+import { DateInput } from '@/components/ui/DateInput';
+import { useActiveVilla } from '@/hooks/useActiveVilla';
 import { Badge } from '@/components/ui/Badge';
 
 type StockRow = Awaited<ReturnType<typeof adminApi.getOpsInventory>>['stock'][number];
@@ -30,6 +32,7 @@ type PanelKind = 'transfer' | 'movement' | 'requirement' | null;
 
 export function OpsInventoryPage() {
   const navigate = useNavigate();
+  const { villaName } = useActiveVilla();
   const [stock, setStock] = useState<StockRow[]>([]);
   const [properties, setProperties] = useState<OpsProperty[]>([]);
   const [rooms, setRooms] = useState<OpsRoom[]>([]);
@@ -146,15 +149,16 @@ export function OpsInventoryPage() {
 
   const filteredStock = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return stock;
     return stock.filter(
       (row) =>
-        row.item_name.toLowerCase().includes(q) ||
-        row.sku.toLowerCase().includes(q) ||
-        row.location_name.toLowerCase().includes(q) ||
-        row.category_name.toLowerCase().includes(q)
+        row.location_name.toLowerCase().includes(villaName.toLowerCase()) &&
+        (!q ||
+          row.item_name.toLowerCase().includes(q) ||
+          row.sku.toLowerCase().includes(q) ||
+          row.location_name.toLowerCase().includes(q) ||
+          row.category_name.toLowerCase().includes(q))
     );
-  }, [stock, search]);
+  }, [stock, search, villaName]);
 
   const totalAvailable = stock.reduce((sum, r) => sum + Number(r.quantity_available || 0), 0);
   const totalDamaged = stock.reduce((sum, r) => sum + Number(r.quantity_damaged || 0), 0);
@@ -390,16 +394,10 @@ export function OpsInventoryPage() {
     <div className="bg-[#FAF6EE] py-10">
       <PageHead title="Inventory — Operations" description="Stock, transfers, assets, suppliers and purchase orders" />
       <div className="mx-auto max-w-7xl space-y-6 px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAE0D0] pb-5">
-          <div>
-            <p className="flex items-center gap-2 text-xs font-medium tracking-[0.18em] uppercase text-[#9A5A17]">
-              <Boxes className="h-4 w-4" aria-hidden="true" /> Operations Admin
-            </p>
-            <h1 className="mt-1 font-editorial text-3xl text-[#241B13]">Inventory</h1>
-            <p className="mt-1 text-xs text-[#5B4632]">
-              {items.length} item(s) · {totalAvailable} unit(s) available · {totalDamaged} damaged
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-[#5B4632]">
+            {items.length} item(s) · {totalAvailable} unit(s) available · {totalDamaged} damaged
+          </p>
           <div className="flex flex-wrap items-center gap-2">
             <a href="#assets" className="rounded-lg border border-[#EAE0D0] bg-white px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
               Assets
@@ -834,7 +832,11 @@ export function OpsInventoryPage() {
                   </label>
                   <label className={fieldLabelClass}>
                     Expected Date
-                    <input type="date" value={poDraft.expected_date} onChange={(e) => setPoDraft((d) => ({ ...d, expected_date: e.target.value }))} className={fieldInputClass} />
+                    <DateInput
+                      value={poDraft.expected_date}
+                      onChange={(iso) => setPoDraft((d) => ({ ...d, expected_date: iso }))}
+                      className={fieldInputClass}
+                    />
                   </label>
                 </div>
                 {poError && <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">{poError}</p>}

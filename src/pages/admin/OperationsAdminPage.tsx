@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import {
   CheckSquare,
   PackageCheck,
@@ -17,6 +17,8 @@ import {
   type CaretakerStockItem,
   type CaretakerVillaData,
 } from '@/data/caretakerData';
+import { VILLAS_DATA } from '@/data/villas';
+import { ACTIVE_VILLA_STORAGE_KEY } from '@/hooks/useActiveVilla';
 import { PageHead } from '@/components/common/PageHead';
 import { Badge } from '@/components/ui/Badge';
 
@@ -97,8 +99,6 @@ export function OperationsAdminPage() {
     required: string;
     backup: string;
   }>({ name: '', category: 'Clothes & Linen', unit: '', available: '', required: '', backup: '' });
-  const [editingLaundryId, setEditingLaundryId] = useState<string | null>(null);
-  const [laundryDraft, setLaundryDraft] = useState({ inLaundry: 0, sent: '', eta: '' });
   const [showAddChecklist, setShowAddChecklist] = useState(false);
   const [newChecklistTask, setNewChecklistTask] = useState('');
   const [checklistError, setChecklistError] = useState<string | null>(null);
@@ -112,12 +112,8 @@ export function OperationsAdminPage() {
     backup: string;
   }>({ name: '', category: 'Clothes & Linen', unit: '', available: '0', required: '0', backup: '0' });
   const [addStockError, setAddStockError] = useState<string | null>(null);
-  const [showAddLaundry, setShowAddLaundry] = useState(false);
-  const [newLaundryDraft, setNewLaundryDraft] = useState({ stockId: '', inLaundry: '', sent: '', eta: '' });
-  const [addLaundryError, setAddLaundryError] = useState<string | null>(null);
   const [confirmingDeleteChecklistId, setConfirmingDeleteChecklistId] = useState<string | null>(null);
   const [confirmingDeleteStockId, setConfirmingDeleteStockId] = useState<string | null>(null);
-  const [confirmingDeleteLaundryId, setConfirmingDeleteLaundryId] = useState<string | null>(null);
   const [alerts, setAlerts] = useState<Awaited<ReturnType<typeof adminApi.getOpsAlerts>>['alerts']>([]);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
 
@@ -312,40 +308,6 @@ export function OperationsAdminPage() {
     );
   };
 
-  const handleAddLaundryItem = (villaId: string, villaStock: CaretakerStockItem[]) => {
-    const item = villaStock.find(
-      (s) => s.id === newLaundryDraft.stockId && s.category === 'Clothes & Linen'
-    );
-    const quantity = parseWholeNumber(newLaundryDraft.inLaundry);
-    const sent = newLaundryDraft.sent.trim();
-    const eta = newLaundryDraft.eta.trim();
-    if (!item) {
-      setAddLaundryError('Select a clothes & linen product to dispatch.');
-      return;
-    }
-    if (!Number.isInteger(quantity) || quantity <= 0) {
-      setAddLaundryError('Enter a quantity in laundry of 1 or more.');
-      return;
-    }
-    if (!sent || !eta) {
-      setAddLaundryError('Enter the sent time and expected return.');
-      return;
-    }
-    updateStockItem(villaId, item.id, (stockItem) => ({
-      ...stockItem,
-      inLaundry: quantity,
-      laundrySentTime: sent,
-      laundryReturnEta: eta,
-    }));
-    setNewLaundryDraft({ stockId: '', inLaundry: '', sent: '', eta: '' });
-    setAddLaundryError(null);
-    setShowAddLaundry(false);
-    setEditingLaundryId(null);
-    setActionBanner(
-      `Laundry dispatch added: ${quantity} ${item.unit} of ${item.name} sent ${sent}, expected return ${eta}.`
-    );
-  };
-
   const handleDeleteChecklistItem = (villaId: string, taskId: string, task: string) => {
     updateVilla(villaId, (villa) => ({
       ...villa,
@@ -368,22 +330,8 @@ export function OperationsAdminPage() {
     setCleanerIssued((prev) => prev.filter((id) => id !== item.id));
     if (editingStockId === item.id) setEditingStockId(null);
     if (buyingStockId === item.id) setBuyingStockId(null);
-    if (editingLaundryId === item.id) setEditingLaundryId(null);
     setConfirmingDeleteStockId(null);
-    setConfirmingDeleteLaundryId(null);
     setActionBanner(`Product deleted: ${item.name}`);
-  };
-
-  const handleDeleteLaundryItem = (villaId: string, item: CaretakerStockItem) => {
-    updateStockItem(villaId, item.id, (stockItem) => ({
-      ...stockItem,
-      inLaundry: 0,
-      laundrySentTime: undefined,
-      laundryReturnEta: undefined,
-    }));
-    setConfirmingDeleteLaundryId(null);
-    setEditingLaundryId(null);
-    setActionBanner(`Laundry dispatch removed: ${item.name} is no longer in laundry.`);
   };
 
   useEffect(() => {
@@ -402,16 +350,71 @@ export function OperationsAdminPage() {
       .catch(() => setAdminToken(null));
   }, [loadAll]);
 
-  // The workspace follows the signed-in person: caretaker profiles whose email
-  // matches the login become the active workspace (their assigned villas).
+  // The workspace follows the signed-in person's database villa assignment:
+  // Operations accounts only ever see their assigned villa. Super Admin
+  // accounts may preview any villa via the ?villa= parameter.
   useEffect(() => {
     if (!user) return;
-    const match = loadCaretakerProfiles().find((p) => p.email === user.email);
+    const profiles = loadCaretakerProfiles();
+    const isSuperAccount = user.roles.some((r) => r.scope === 'super');
+    const assignedIds = !isSuperAccount
+      ? user.assignedVillas?.length
+        ? user.assignedVillas.map((v) => v.id)
+        : user.villa_ids?.length
+          ? user.villa_ids
+          : user.villa_id
+            ? [user.villa_id]
+            : []
+      : [];
+    if (!isSuperAccount && assignedIds.length) {
+      const containing =
+        profiles.find((p) => p.assignedVillas.some((v) => assignedIds.includes(v.id))) ?? profiles[0]!;
+      const missing = assignedIds.filter((id) => !containing.assignedVillas.some((v) => v.id === id));
+      let amended = containing;
+      if (missing.length) {
+        const extraEntries = missing.map((id) => {
+          const elsewhere = profiles.flatMap((p) => p.assignedVillas).find((v) => v.id === id);
+          if (elsewhere) return structuredClone(elsewhere);
+          const template = profiles[0]!.assignedVillas[0]!;
+          const villaNumber = Number(String(id).replace(/\D/g, ''));
+          const villaMeta = villaNumber > 0 ? VILLAS_DATA[villaNumber - 1] : undefined;
+          const assignedMeta = user.assignedVillas?.find((v) => v.id === id);
+          const entry: CaretakerVillaData = {
+            ...structuredClone(template),
+            id,
+            name: assignedMeta?.name || (id === user.villa_id ? user.villa_name : undefined) || villaMeta?.name || id,
+            location: villaMeta?.location || 'United Kingdom',
+            earnedCommissionGbp: 0,
+          };
+          return entry;
+        });
+        amended = { ...containing, assignedVillas: [...containing.assignedVillas, ...extraEntries] };
+        saveCaretakerProfiles(profiles.map((p) => (p.id === amended.id ? amended : p)));
+      }
+      if (amended.id !== villaProfile.id || missing.length) setVillaProfile(amended);
+      const paramVilla = searchParams.get('villa');
+      let storedVilla: string | null = null;
+      try {
+        storedVilla = localStorage.getItem(ACTIVE_VILLA_STORAGE_KEY);
+      } catch {
+        storedVilla = null;
+      }
+      setSelectedVillaId(
+        paramVilla && assignedIds.includes(paramVilla)
+          ? paramVilla
+          : storedVilla && assignedIds.includes(storedVilla)
+            ? storedVilla
+            : assignedIds[0]!
+      );
+      return;
+    }
+    const match = profiles.find((p) => p.email === user.email);
     if (match && match.id !== villaProfile.id) {
       setVillaProfile(match);
-      setSelectedVillaId(match.assignedVillas[0]!.id);
+      const paramVilla = searchParams.get('villa');
+      setSelectedVillaId(paramVilla || match.assignedVillas[0]!.id);
     }
-  }, [user, villaProfile.id]);
+  }, [user, villaProfile.id, searchParams]);
 
   useEffect(() => {
     const onFocus = () => {
@@ -512,9 +515,38 @@ export function OperationsAdminPage() {
           </div>
         )}
 
-        {tab === 'my-villa' && (() => {
+        {tab === 'my-villa' && <Navigate to="/admin/operations/dashboard" replace />}
+        {false && tab === 'my-villa' && (() => {
+          const assignedIdsForUser =
+            !user?.roles.some((r) => r.scope === 'super') && user
+              ? user.assignedVillas?.length
+                ? user.assignedVillas.map((v) => v.id)
+                : user.villa_ids?.length
+                  ? user.villa_ids
+                  : user.villa_id
+                    ? [user.villa_id]
+                    : []
+              : [];
+          const storedVillaId = (() => {
+            try {
+              return localStorage.getItem(ACTIVE_VILLA_STORAGE_KEY);
+            } catch {
+              return null;
+            }
+          })();
+          const effectiveVillaId = assignedIdsForUser.length
+            ? assignedIdsForUser.includes(selectedVillaId)
+              ? selectedVillaId
+              : storedVillaId && assignedIdsForUser.includes(storedVillaId)
+                ? storedVillaId
+                : assignedIdsForUser[0]
+            : selectedVillaId;
+          const availableVillas = effectiveVillaId
+            ? villaProfile.assignedVillas.filter((v) => v.id === effectiveVillaId)
+            : villaProfile.assignedVillas;
           const activeVilla =
-            villaProfile.assignedVillas.find((v) => v.id === selectedVillaId) ??
+            availableVillas.find((v) => v.id === effectiveVillaId) ??
+            availableVillas[0] ??
             villaProfile.assignedVillas[0]!;
           const needToBuy = activeVilla.stock.filter((s) => s.available < s.required);
           const categoryOrder: Record<CaretakerStockItem['category'], number> = {

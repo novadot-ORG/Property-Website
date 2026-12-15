@@ -8,6 +8,7 @@ export const ROUTES = {
   journal: '/journal',
   about: '/about',
   contact: '/contact',
+  membership: '/membership',
   login: '/login',
   register: '/register',
 

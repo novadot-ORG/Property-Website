@@ -42,14 +42,11 @@ export function PublicHeader() {
   // html/body breaks position: sticky for the header.
   useEffect(() => {
     if (!mobileOpen) return;
-    const closeOnScroll = () => setMobileOpen(false);
     const closeOnResize = () => {
       if (window.innerWidth >= 1024) setMobileOpen(false);
     };
-    window.addEventListener('scroll', closeOnScroll, true);
     window.addEventListener('resize', closeOnResize);
     return () => {
-      window.removeEventListener('scroll', closeOnScroll, true);
       window.removeEventListener('resize', closeOnResize);
     };
   }, [mobileOpen]);
@@ -61,7 +58,7 @@ export function PublicHeader() {
         5+ nights <strong className="font-semibold text-[#FBE8AC]">10% OFF</strong> · Direct booking savings{' '}
         <strong className="font-semibold text-[#FBE8AC]">3% OFF</strong>
       </div>
-      <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+      <div className="relative z-40 mx-auto flex h-20 max-w-7xl items-center justify-between bg-[#18271D] px-4 sm:px-6 lg:px-8">
         <Link to={ROUTES.home}>
           <AurevaLogo />
         </Link>
@@ -129,9 +126,9 @@ export function PublicHeader() {
             type="button"
             aria-label="Close navigation menu"
             onClick={() => setMobileOpen(false)}
-            className="fixed inset-0 top-20 z-40 bg-black/40 lg:hidden"
+            className="fixed inset-0 z-30 bg-black/40 lg:hidden"
           />
-          <div className="fixed inset-x-0 top-20 z-50 border-b border-[#DCC8AD] bg-[#F5F0E7] px-4 py-4 text-[#29251F] shadow-xl lg:hidden">
+          <div className="relative z-40 border-b border-[#DCC8AD] bg-[#F5F0E7] px-4 py-4 text-[#29251F] shadow-xl lg:hidden">
             <nav aria-label="Mobile navigation" className="flex flex-col gap-4">
               {guestSession ? (
                 <Link

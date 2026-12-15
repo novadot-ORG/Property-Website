@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Search } from 'lucide-react';
-import { adminApi, getAdminToken, type SuperReservation } from '@/services/api/admin.api';
+import { adminApi, getAdminToken, type OpsAuditEntry, type SuperReservation } from '@/services/api/admin.api';
 import { formatCurrencyGbp } from '@/utils/format';
-import { formatDateDdMmYyyy } from '@/utils/date';
+import { formatDateDdMmYyyy, formatDateTimeDdMmYyyy } from '@/utils/date';
 import { PageHead } from '@/components/common/PageHead';
+import { useActiveVilla } from '@/hooks/useActiveVilla';
 
 const BOOKING_STATUS_CLASSES: Record<string, string> = {
   Confirmed: 'border-emerald-200 bg-emerald-50 text-emerald-800',
@@ -31,6 +32,7 @@ interface BookingGroup {
 
 export function OpsBookingsPage() {
   const navigate = useNavigate();
+  const { villaName } = useActiveVilla();
   const [bookings, setBookings] = useState<SuperReservation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -39,6 +41,9 @@ export function OpsBookingsPage() {
   const [statusFilter, setStatusFilter] = useState('All');
   const [actingBookingId, setActingBookingId] = useState<string | null>(null);
   const [confirmingCancelId, setConfirmingCancelId] = useState<string | null>(null);
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const [historyByBooking, setHistoryByBooking] = useState<Record<string, OpsAuditEntry[]>>({});
+  const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
 
   const loadBookings = useCallback(async () => {
     const res = await adminApi.getOpsReservations();
@@ -84,6 +89,7 @@ export function OpsBookingsPage() {
     const q = search.trim().toLowerCase();
     const filtered = bookings.filter(
       (b) =>
+        b.property_name.toLowerCase() === villaName.toLowerCase() &&
         (statusFilter === 'All' || b.status === statusFilter) &&
         (!q ||
           b.id.toLowerCase().includes(q) ||
@@ -120,11 +126,12 @@ export function OpsBookingsPage() {
           (b) =>
             b.status === 'Cancelled' ||
             b.status === 'Checked-Out' ||
+            (isActive(b) && b.check_out < todayIso) ||
             (!isActive(b) && b.check_out <= todayIso)
         ),
       },
     ];
-  }, [bookings, search, statusFilter, todayIso]);
+  }, [bookings, search, statusFilter, todayIso, villaName]);
 
   const handleStatus = async (booking: SuperReservation, nextStatus: string) => {
     setActingBookingId(booking.id);
@@ -146,14 +153,36 @@ export function OpsBookingsPage() {
     }
   };
 
+  const toggleHistory = async (bookingId: string) => {
+    if (expandedHistoryId === bookingId) {
+      setExpandedHistoryId(null);
+      return;
+    }
+    setExpandedHistoryId(bookingId);
+    if (historyByBooking[bookingId]) return;
+    setLoadingHistoryId(bookingId);
+    try {
+      const res = await adminApi.getOpsReservationAudit(bookingId);
+      setHistoryByBooking((prev) => ({ ...prev, [bookingId]: res.audits }));
+    } catch {
+      setHistoryByBooking((prev) => ({ ...prev, [bookingId]: [] }));
+    } finally {
+      setLoadingHistoryId(null);
+    }
+  };
+
   const renderBookingRow = (b: SuperReservation) => (
-    <tr key={b.id} className={`hover:bg-[#FAF6EE]/60 ${b.status === 'Cancelled' ? 'opacity-60' : ''}`}>
+    <Fragment key={b.id}>
+    <tr className={`hover:bg-[#FAF6EE]/60 ${b.status === 'Cancelled' ? 'opacity-60' : ''}`}>
       <td className="py-3 pr-4 font-mono text-xs text-[#5B4632]">{b.id}</td>
       <td className="py-3 pr-4">
         <p className="font-medium text-[#241B13]">{b.guest_name}</p>
         <p className="text-xs text-[#5B4632]">{b.guest_email}</p>
       </td>
-      <td className="py-3 pr-4 text-[#5B4632]">{b.property_name}</td>
+      <td className="py-3 pr-4 text-[#5B4632]">
+        {b.property_name}
+        {b.room_name && <span className="block text-[11px]">{b.room_name}</span>}
+      </td>
       <td className="whitespace-nowrap py-3 pr-4 text-[#5B4632]">
         {formatDateDdMmYyyy(b.check_in)} ({b.check_in_time || '15:00'}) → {formatDateDdMmYyyy(b.check_out)} ({b.check_out_time || '11:00'})
         <span className="block text-[11px]">{nightsBetween(b.check_in, b.check_out)} night(s)</span>
@@ -174,6 +203,15 @@ export function OpsBookingsPage() {
       </td>
       <td className="py-3">
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={loadingHistoryId === b.id}
+            onClick={() => toggleHistory(b.id)}
+            aria-expanded={expandedHistoryId === b.id}
+            className="whitespace-nowrap rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632] disabled:opacity-50"
+          >
+            {expandedHistoryId === b.id ? 'Hide History' : 'History'}
+          </button>
           {(b.status === 'Confirmed' || b.status === 'Pending') && (
             <button
               type="button"
@@ -228,6 +266,36 @@ export function OpsBookingsPage() {
         </div>
       </td>
     </tr>
+    {expandedHistoryId === b.id && (
+      <tr>
+        <td colSpan={9} className="bg-[#FAF6EE] px-4 py-4">
+          {loadingHistoryId === b.id ? (
+            <p className="text-xs text-[#5B4632]">Loading booking history…</p>
+          ) : historyByBooking[b.id]?.length ? (
+            <ol className="space-y-2">
+              {(historyByBooking[b.id] ?? []).map((entry) => (
+                <li key={entry.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
+                  <span className="whitespace-nowrap font-mono text-[#5B4632]">{formatDateTimeDdMmYyyy(entry.created_at)}</span>
+                  <span className="font-semibold uppercase tracking-wider text-[#241B13]">
+                    {entry.action.replaceAll('_', ' ')}
+                  </span>
+                  <span className="text-[#5B4632]">{entry.details}</span>
+                  {(entry.previous_value || entry.new_value) && (
+                    <span className="text-[#9A5A17]">
+                      {entry.previous_value || '—'} → {entry.new_value || '—'}
+                    </span>
+                  )}
+                  {entry.user_name && <span className="text-[#5B4632]">by {entry.user_name}</span>}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="text-xs text-[#5B4632]">No audit history recorded yet for this booking.</p>
+          )}
+        </td>
+      </tr>
+    )}
+    </Fragment>
   );
 
   const renderGroup = (group: BookingGroup) =>

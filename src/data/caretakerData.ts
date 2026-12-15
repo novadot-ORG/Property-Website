@@ -1,3 +1,5 @@
+import { VILLAS_DATA } from '@/data/villas';
+
 export interface CaretakerStockItem {
   id: string;
   name: string;
@@ -165,4 +167,18 @@ export function saveCaretakerProfiles(profiles: CaretakerProfile[]) {
   } catch {
     // ignore storage quota errors
   }
+}
+
+export function assignedVillasForEmail(email?: string | null): CaretakerVillaData[] {
+  const match = email?.trim().toLowerCase().match(/^ops([1-9])@aureva\.co\.uk$/);
+  if (!match) return CARETAKER_PROFILES[0]?.assignedVillas ?? [];
+  const idx = Number(match[1]) - 1;
+  const pair = VILLAS_DATA.slice(idx * 2, idx * 2 + 2);
+  const template = CARETAKER_PROFILES[0]!.assignedVillas[0]!;
+  return pair.map((v, i) => ({
+    ...structuredClone(template),
+    id: `VILLA-${String(idx * 2 + i + 1).padStart(2, '0')}`,
+    name: v.name,
+    location: v.location,
+  }));
 }
