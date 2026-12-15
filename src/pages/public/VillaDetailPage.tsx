@@ -213,7 +213,7 @@ export function VillaDetailPage() {
 
         {/* Main Content + Sticky Booking Panel */}
         <div className="mt-12 grid gap-12 lg:grid-cols-12">
-          <div className="space-y-12 lg:col-span-8">
+          <div className="min-w-0 space-y-12 lg:col-span-8">
             {/* Capacity Bar */}
             <div className="grid grid-cols-3 gap-4 border-y border-[#E7E3DA] py-6">
               <div className="flex items-center gap-3">
@@ -487,7 +487,7 @@ export function VillaDetailPage() {
             </section>
           </div>
 
-          <div className="lg:col-span-4">
+          <div className="min-w-0 lg:col-span-4">
             <StickyBookingPanel villa={villa} />
           </div>
         </div>

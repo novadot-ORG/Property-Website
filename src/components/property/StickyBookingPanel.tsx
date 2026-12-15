@@ -7,6 +7,7 @@ import { ROUTES } from '@/constants/routes';
 import { formatCurrencyGbp } from '@/utils/format';
 import { Button } from '@/components/ui/Button';
 import { DateInput } from '@/components/ui/DateInput';
+import { TimeInput } from '@/components/ui/TimeInput';
 import {
   clearGuestSession,
   createGuestBooking,
@@ -248,8 +249,8 @@ export function StickyBookingPanel({
       </div>
 
       {submittedRef ? (
-        <div className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50/60 p-5">
-          <div className="flex items-center gap-3">
+        <div className="mt-4 rounded-xl border border-emerald-300 bg-emerald-50/60 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
               <Check className="h-5 w-5" aria-hidden="true" />
             </span>
@@ -262,7 +263,7 @@ export function StickyBookingPanel({
             </span>
           </div>
 
-          <dl className="mt-4 space-y-2 rounded-lg bg-white/80 p-3.5 text-sm">
+          <dl className="mt-4 space-y-2 rounded-lg bg-white/80 p-3 text-sm sm:p-3.5">
             <div className="flex items-center justify-between gap-3">
               <dt className="text-[11px] uppercase tracking-wider text-[#5B4632]">Booking Reference</dt>
               <dd className="flex items-center gap-1.5">
@@ -374,23 +375,11 @@ export function StickyBookingPanel({
               >
                 Check-in Time
               </label>
-              <div className="relative">
-                <input
-                  id="booking-checkin-time"
-                  type="time"
-                  value={checkInTime}
-                  onKeyDown={(e) => e.preventDefault()}
-                  onClick={(e) => e.currentTarget.showPicker?.()}
-                  onChange={(e) => setCheckInTime(e.target.value)}
-                  className={`w-full cursor-pointer border border-[#EAE0D0] bg-[#FAF6EE]/40 px-3 py-2 text-sm ${checkInTime ? 'text-[#241B13]' : 'text-transparent'
-                    }`}
-                />
-                {!checkInTime && (
-                  <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-[#5B4632]/70">
-                    HH:MM
-                  </span>
-                )}
-              </div>
+              <TimeInput
+                id="booking-checkin-time"
+                value={checkInTime}
+                onChange={setCheckInTime}
+              />
             </div>
             <div>
               <label
@@ -399,23 +388,11 @@ export function StickyBookingPanel({
               >
                 Check-out Time
               </label>
-              <div className="relative">
-                <input
-                  id="booking-checkout-time"
-                  type="time"
-                  value={checkOutTime}
-                  onKeyDown={(e) => e.preventDefault()}
-                  onClick={(e) => e.currentTarget.showPicker?.()}
-                  onChange={(e) => setCheckOutTime(e.target.value)}
-                  className={`w-full cursor-pointer border border-[#EAE0D0] bg-[#FAF6EE]/40 px-3 py-2 text-sm ${checkOutTime ? 'text-[#241B13]' : 'text-transparent'
-                    }`}
-                />
-                {!checkOutTime && (
-                  <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-[#5B4632]/70">
-                    HH:MM
-                  </span>
-                )}
-              </div>
+              <TimeInput
+                id="booking-checkout-time"
+                value={checkOutTime}
+                onChange={setCheckOutTime}
+              />
             </div>
           </div>
 
