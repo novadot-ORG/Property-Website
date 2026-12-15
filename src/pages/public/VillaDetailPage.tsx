@@ -74,6 +74,9 @@ export function VillaDetailPage() {
 
   useEffect(() => {
     if (!villa) return;
+    setDbReviews([]);
+    setDbAverage(0);
+    setReviewsLoading(true);
     let cancelled = false;
     getPublicReviews(villa.id)
       .then((res) => {
@@ -334,7 +337,7 @@ export function VillaDetailPage() {
             {/* Guest Reviews */}
             <section className="border-t border-[#E7E3DA] pt-10">
               <h2 className="font-editorial text-3xl text-[#171916]">Guest Impressions</h2>
-              <div className="mt-4 flex flex-wrap items-center gap-3">
+              {(hasDbReviews || import.meta.env.DEV) && <div className="mt-4 flex flex-wrap items-center gap-3">
                 <span className="font-sans text-3xl font-semibold text-[#171916]">
                   {hasDbReviews ? displayAverage.toFixed(1) : displayAverage.toFixed(2)}
                 </span>
@@ -342,10 +345,10 @@ export function VillaDetailPage() {
                 <span className="text-sm text-[#5B4632]">
                   {displayCount} verified guest review{displayCount === 1 ? '' : 's'}
                 </span>
-              </div>
+              </div>}
 
               <div className="mt-6 space-y-4">
-                {reviewsLoading && !hasDbReviews && villa.reviews.length === 0 ? (
+                {reviewsLoading && !hasDbReviews ? (
                   <p className="text-sm text-[#5B4632]">Loading reviews…</p>
                 ) : hasDbReviews ? (
                   dbReviews.map((rev) => (
@@ -360,7 +363,7 @@ export function VillaDetailPage() {
                       <p className="mt-2 font-sans text-sm leading-relaxed text-[#343832]">{rev.body}</p>
                       <div className="mt-4 flex items-center justify-between gap-3">
                         <p className="text-xs uppercase tracking-[0.1em] text-[#858B78]">{rev.guest_name}</p>
-                        {guestSession?.user.email === rev.guest_email &&
+                        {guestSession && rev.is_own &&
                           (confirmDeleteReviewId === rev.id ? (
                             <span className="inline-flex items-center gap-2 text-xs">
                               <span className="font-medium text-red-700">Delete review?</span>
@@ -392,7 +395,7 @@ export function VillaDetailPage() {
                       </div>
                     </div>
                   ))
-                ) : villa.reviews.length > 0 ? (
+                ) : import.meta.env.DEV && villa.reviews.length > 0 ? (
                   villa.reviews.map((rev) => (
                     <div key={rev.id} className="border border-[#E7E3DA] bg-[#FFFFFF] p-6">
                       <Stars value={rev.rating} />

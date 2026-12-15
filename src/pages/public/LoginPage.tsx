@@ -161,7 +161,7 @@ export function LoginPage() {
                   error={errors.password?.message}
                   {...register('password')}
                 />
-                <div className="mt-1.5 text-right">
+                {import.meta.env.DEV && <div className="mt-1.5 text-right">
                   <button
                     type="button"
                     onClick={() => {
@@ -173,7 +173,7 @@ export function LoginPage() {
                   >
                     Forgot password?
                   </button>
-                </div>
+                </div>}
               </div>
 
               {error && (

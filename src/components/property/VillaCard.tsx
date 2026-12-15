@@ -66,11 +66,11 @@ export function VillaCard({ villa }: VillaCardProps) {
             <Bath className="h-3.5 w-3.5 text-[#9A5A17]" aria-hidden="true" />
             {villa.bathrooms} baths
           </span>
-          <span className="inline-flex items-center gap-1.5">
+          {import.meta.env.DEV && <span className="inline-flex items-center gap-1.5">
             <Star className="h-3.5 w-3.5 fill-[#A85E1A] text-[#9A5A17]" aria-hidden="true" />
             <span className="font-semibold text-[#241B13]">{villa.rating.toFixed(2)}</span> ({villa.reviewCount}{' '}
             reviews)
-          </span>
+          </span>}
         </div>
       </div>
     </article>

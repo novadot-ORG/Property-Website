@@ -1,4 +1,5 @@
-const API_BASE = 'http://localhost:4000/api';
+import { API_BASE_URL as API_BASE } from './client';
+
 function activeTokenKey(): string {
   if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin/operations')) {
     return 'aureva_ops_token';
@@ -71,6 +72,7 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
+  logout: () => request<{ ok: true }>('/auth/logout', { method: 'POST', keepalive: true }),
   me: () => request<{ user: AdminUser }>('/auth/me'),
 
   // Operations Admin

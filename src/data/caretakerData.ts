@@ -34,17 +34,15 @@ export interface CaretakerVillaData {
 export interface CaretakerProfile {
   id: string;
   email: string;
-  password: string;
   name: string;
   commissionRatePct: number;
   assignedVillas: CaretakerVillaData[];
 }
 
-export const CARETAKER_PROFILES: CaretakerProfile[] = [
+export const CARETAKER_PROFILES: CaretakerProfile[] = import.meta.env.PROD ? [] : [
   {
     id: 'CTK-01',
     email: 'arthur@aureva.co.uk',
-    password: 'Caretaker123!',
     name: 'Arthur Pendelton',
     commissionRatePct: 4.5,
     assignedVillas: [
@@ -98,7 +96,6 @@ export const CARETAKER_PROFILES: CaretakerProfile[] = [
   {
     id: 'CTK-02',
     email: 'clara@aureva.co.uk',
-    password: 'Caretaker123!',
     name: 'Clara Higgins',
     commissionRatePct: 4.5,
     assignedVillas: [
@@ -171,7 +168,7 @@ export function saveCaretakerProfiles(profiles: CaretakerProfile[]) {
 
 export function assignedVillasForEmail(email?: string | null): CaretakerVillaData[] {
   const match = email?.trim().toLowerCase().match(/^ops([1-9])@aureva\.co\.uk$/);
-  if (!match) return CARETAKER_PROFILES[0]?.assignedVillas ?? [];
+  if (!match || !CARETAKER_PROFILES.length) return CARETAKER_PROFILES[0]?.assignedVillas ?? [];
   const idx = Number(match[1]) - 1;
   const pair = VILLAS_DATA.slice(idx * 2, idx * 2 + 2);
   const template = CARETAKER_PROFILES[0]!.assignedVillas[0]!;

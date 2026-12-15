@@ -1,5 +1,5 @@
 import type { Villa } from '@/types/property';
-import { COUNTRY_MOOD_BOARDS } from '@/data/moodBoards';
+import { COUNTRY_MOOD_BOARDS } from './moodBoards.ts';
 
 export const VILLA_AMENITIES = [
   'Heated Indoor Pool',

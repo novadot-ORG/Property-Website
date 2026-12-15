@@ -52,9 +52,9 @@ const FICTIONAL_GUESTS = [
   ['GUEST-18', 'Nadia Al-Mansoor', 'nadia.almansoor@example.test', '+44 7700 900118', 'Fictional demo guest: late checkout 13:00'],
 ];
 
-export function seedOperationsMaster(db, hashPassword) {
+export async function seedOperationsMaster(db, hashPassword) {
   // 1. Upsert all 18 Master Villas
-  const upsertVilla = db.prepare(`
+  const upsertVilla = await db.prepare(`
     INSERT INTO Properties (id, slug, name, address, region, property_type, bedrooms, max_guests, nightly_rate_gbp, status)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
@@ -72,11 +72,11 @@ export function seedOperationsMaster(db, hashPassword) {
   }
 
   // 2. Ensure 'operations' role exists
-  const opsRole = db.prepare(`SELECT id FROM Roles WHERE scope = 'operations' LIMIT 1`).get();
+  const opsRole = await db.prepare(`SELECT id FROM Roles WHERE scope = 'operations' LIMIT 1`).get();
   const opsRoleId = opsRole?.id ?? 'role-operations';
 
   // 3. Upsert all 9 Operations Admin accounts + UserRoles + UserVillaAssignments
-  const upsertUser = db.prepare(`
+  const upsertUser = await db.prepare(`
     INSERT INTO Users (id, email, password_hash, full_name, department, is_active, villa_id)
     VALUES (?, ?, ?, ?, 'Operations', 1, ?)
     ON CONFLICT(id) DO UPDATE SET
@@ -95,10 +95,10 @@ export function seedOperationsMaster(db, hashPassword) {
 
   for (const admin of MASTER_OPS_ADMINS) {
     upsertUser.run(admin.id, admin.email, passwordHash, admin.name, admin.villas[0]);
-    insertUserRole.run(admin.id, opsRoleId);
-    clearAssignments.run(admin.id);
+    await insertUserRole.run(admin.id, opsRoleId);
+    await clearAssignments.run(admin.id);
     for (const villaId of admin.villas) {
-      insertAssignment.run(admin.id, villaId);
+      await insertAssignment.run(admin.id, villaId);
     }
   }
 
@@ -123,7 +123,7 @@ export function seedOperationsMaster(db, hashPassword) {
     INSERT OR IGNORE INTO MaintenanceRequests (id, property_id, room_id, title, category, priority, status, assigned_to, estimated_cost_gbp)
     VALUES (?, ?, ?, ?, 'General', 'MEDIUM', 'Open', ?, 180)
   `);
-  const firstItemId = db.prepare(`SELECT id FROM InventoryItems LIMIT 1`).get()?.id ?? null;
+  const firstItemId = (await db.prepare(`SELECT id FROM InventoryItems LIMIT 1`).get())?.id ?? null;
   const insertLaundry = db.prepare(`
     INSERT OR IGNORE INTO LaundryRecords (id, property_id, item_id, quantity, stage)
     VALUES (?, ?, ?, 6, 'Washing')
@@ -149,9 +149,9 @@ export function seedOperationsMaster(db, hashPassword) {
     const totalGbp = villa.price_per_night * nights;
     const status = i % 3 === 0 ? 'Checked-In' : 'Confirmed';
 
-    insertGuest.run(guest[0], guest[1], guest[2], guest[3], guest[4]);
-    insertRoom.run(roomId, villa.id, `${villa.name} — Master Suite`);
-    insertBooking.run(
+    await insertGuest.run(guest[0], guest[1], guest[2], guest[3], guest[4]);
+    await insertRoom.run(roomId, villa.id, `${villa.name} — Master Suite`);
+    await insertBooking.run(
       `RES-VILLA-${num}`,
       villa.id,
       guest[0],
@@ -163,12 +163,12 @@ export function seedOperationsMaster(db, hashPassword) {
       status === 'Checked-In' ? totalGbp : Math.round(totalGbp * 0.5),
       status
     );
-    insertHK.run(`HK-V${num}-01`, villa.id, roomId, admin.id, checkIn);
-    insertMaint.run(`MNT-V${num}-01`, villa.id, roomId, `${villa.name} — Pre-arrival heating & lighting check`, admin.id);
+    await insertHK.run(`HK-V${num}-01`, villa.id, roomId, admin.id, checkIn);
+    await insertMaint.run(`MNT-V${num}-01`, villa.id, roomId, `${villa.name} — Pre-arrival heating & lighting check`, admin.id);
     if (firstItemId) {
-      insertLaundry.run(`LND-V${num}-01`, villa.id, firstItemId);
+      await insertLaundry.run(`LND-V${num}-01`, villa.id, firstItemId);
     }
-    insertAlert.run(`ALT-V${num}-01`, villa.id, roomId, `HK-V${num}-01`, `${villa.name} — Turnover inspection due`, admin.id, checkIn);
-    insertConv.run(`CONV-V${num}-01`, `${villa.name} — Operations Channel`, villa.id);
+    await insertAlert.run(`ALT-V${num}-01`, villa.id, roomId, `HK-V${num}-01`, `${villa.name} — Turnover inspection due`, admin.id, checkIn);
+    await insertConv.run(`CONV-V${num}-01`, `${villa.name} — Operations Channel`, villa.id);
   }
 }

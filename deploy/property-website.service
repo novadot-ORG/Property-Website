@@ -1,0 +1,31 @@
+[Unit]
+Description=Aureva property website API
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+User=property-website
+StateDirectory=property-website
+StateDirectoryMode=0700
+WorkingDirectory=/opt/property-website/current
+Environment=NODE_ENV=production PORT=4617 AUREVA_DB_PATH=/var/lib/property-website/aureva.db
+EnvironmentFile=/etc/property-website/service.env
+ExecStart=/usr/bin/node server/index.mjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

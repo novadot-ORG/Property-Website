@@ -9,7 +9,7 @@
 // insert anything if a demo window would overlap a live reservation.
 import { db, initDatabase, hashPassword, withTransaction } from './db.mjs';
 
-initDatabase();
+await initDatabase();
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -26,7 +26,7 @@ function shiftHours(dateStr, timeStr, hours) {
 }
 const money = (n) => `£${Number(n).toLocaleString('en-GB')}`;
 
-const villas = db.prepare('SELECT * FROM Properties ORDER BY id').all();
+const villas = await db.prepare('SELECT * FROM Properties ORDER BY id').all();
 if (villas.length < 18) throw new Error(`Expected at least 18 villas, found ${villas.length}`);
 
 const GUESTS = [
@@ -81,18 +81,18 @@ const INHOUSE_SERVICE_TASKS = [
 
 // ---- Overlap precheck: refuse to seed over any live booking ----
 const conflicts = [];
-villas.slice(0, 18).forEach((villa, idx) => {
+for (const [idx, villa] of villas.slice(0, 18).entries()) {
   const resId = `RES-DEMO-${pad2(idx + 1)}`;
-  if (db.prepare('SELECT id FROM Reservations WHERE id = ?').get(resId)) return;
+  if (await db.prepare('SELECT id FROM Reservations WHERE id = ?').get(resId)) continue;
   const [ci, co] = DATES[idx];
-  const hit = db
+  const hit = await db
     .prepare(
       `SELECT id FROM Reservations
        WHERE property_id = ? AND status != 'Cancelled' AND check_in < ? AND check_out > ?`
     )
     .get(villa.id, co, ci);
   if (hit) conflicts.push(`${villa.id} demo ${ci}->${co} overlaps ${hit.id}`);
-});
+}
 if (conflicts.length) {
   console.error('Demo seed aborted — overlaps:\n' + conflicts.join('\n'));
   process.exit(1);
@@ -106,14 +106,14 @@ const insertAudit = db.prepare(
 let createdCount = 0;
 let skippedCount = 0;
 
-withTransaction(() => {
-  villas.slice(0, 18).forEach((villa, idx) => {
+await withTransaction(async () => {
+  for (const [idx, villa] of villas.slice(0, 18).entries()) {
     const num = idx + 1;
     const nn = pad2(num);
     const resId = `RES-DEMO-${nn}`;
-    if (db.prepare('SELECT id FROM Reservations WHERE id = ?').get(resId)) {
+    if (await db.prepare('SELECT id FROM Reservations WHERE id = ?').get(resId)) {
       skippedCount += 1;
-      return;
+      continue;
     }
     const scenario = SCENARIOS[idx];
     const [checkIn, checkOut] = DATES[idx];
@@ -136,10 +136,10 @@ withTransaction(() => {
     const guestEmail = guest.name.toLowerCase().replace(/[^a-z]+/g, '.').replace(/^\.|\.$/g, '') + '@aureva.demo';
 
     // Room allocation: reuse the villa's first room, or create its demo master suite.
-    let room = db.prepare('SELECT * FROM Rooms WHERE property_id = ? ORDER BY id LIMIT 1').get(villa.id);
+    let room = await db.prepare('SELECT * FROM Rooms WHERE property_id = ? ORDER BY id LIMIT 1').get(villa.id);
     if (!room) {
       const roomId = `ROOM-DEMO-${nn}`;
-      db.prepare(
+      await db.prepare(
         `INSERT INTO Rooms (id, property_id, name, room_type, max_occupancy, cleaning_status, inventory_status, maintenance_status, next_guest_arrival, last_inspection)
          VALUES (?, ?, 'Master Suite', 'Master Suite', ?, 'Room Ready', 'Healthy', ?, ?, ?)`
       ).run(
@@ -150,13 +150,13 @@ withTransaction(() => {
         scenario.status === 'Confirmed' ? checkIn : null,
         scenario.status === 'Checked-Out' ? checkOut : '2026-12-14'
       );
-      room = db.prepare('SELECT * FROM Rooms WHERE id = ?').get(roomId);
+      room = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(roomId);
     }
 
-    db.prepare(
+    await db.prepare(
       'INSERT OR IGNORE INTO Users (id, email, password_hash, full_name, department, mobile, is_active) VALUES (?, ?, ?, ?, ?, ?, 1)'
     ).run(guestUserId, guestEmail, hashPassword('TestPass123!'), guest.name, 'Guest', guest.phone);
-    db.prepare('INSERT OR IGNORE INTO Guests (id, full_name, email, phone, preferences) VALUES (?, ?, ?, ?, ?)').run(
+    await db.prepare('INSERT OR IGNORE INTO Guests (id, full_name, email, phone, preferences) VALUES (?, ?, ?, ?, ?)').run(
       `GST-DEMO-${nn}`,
       guest.name,
       guestEmail,
@@ -164,7 +164,7 @@ withTransaction(() => {
       guest.prefs
     );
 
-    db.prepare(
+    await db.prepare(
       `INSERT INTO Reservations (id, property_id, guest_id, room_id, check_in, check_out, check_in_time, check_out_time, guests_count, adults_count, children_count, total_gbp, paid_gbp, source, status, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
@@ -187,9 +187,9 @@ withTransaction(() => {
     );
 
     let auditSeq = 0;
-    const audit = (actor, action, entityType, entityId, details, prev, next, ts) => {
+    const audit = async (actor, action, entityType, entityId, details, prev, next, ts) => {
       auditSeq += 1;
-      insertAudit.run(
+      await insertAudit.run(
         `AUD-DEMO-${nn}-${pad2(auditSeq)}`,
         actor,
         action,
@@ -208,7 +208,7 @@ withTransaction(() => {
     const checkedInTs = `${checkIn} ${inTime}:00`;
     const checkedOutTs = `${checkOut} ${outTime}:00`;
 
-    audit(
+    await audit(
       guestUserId,
       'BOOKING_CREATED',
       'Reservation',
@@ -219,17 +219,17 @@ withTransaction(() => {
       createdTs
     );
 
-    const insertHousekeeping = (suffix, taskType, status, due, checklist, inspectionStatus, inspectionNotes, ts) => {
+    const insertHousekeeping = async (suffix, taskType, status, due, checklist, inspectionStatus, inspectionNotes, ts) => {
       const taskId = `HK-DEMO-${nn}-${suffix}`;
-      db.prepare(
+      await db.prepare(
         `INSERT OR IGNORE INTO HousekeepingTasks (id, property_id, room_id, task_type, status, assigned_to, checklist_completed, inspection_status, inspection_notes, due_date, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(taskId, villa.id, room.id, taskType, status, mgrId, checklist, inspectionStatus, inspectionNotes, due, ts);
       return taskId;
     };
-    const insertTask = (suffix, category, description, status, due, ts) => {
+    const insertTask = async (suffix, category, description, status, due, ts) => {
       const taskId = `TSK-DEMO-${nn}-${suffix}`;
-      db.prepare(
+      await db.prepare(
         `INSERT OR IGNORE INTO Tasks (id, property_id, room_id, category, description, priority, assigned_to, status, due_date, created_at)
          VALUES (?, ?, ?, ?, ?, 'HIGH', ?, ?, ?, ?)`
       ).run(taskId, villa.id, room.id, category, description, mgrId, status, due, ts);
@@ -237,8 +237,8 @@ withTransaction(() => {
     };
 
     if (scenario.status === 'Cancelled') {
-      audit(mgrId, 'BOOKING_CONFIRMED', 'Reservation', resId, 'Booking confirmed by concierge desk', 'Pending', 'Confirmed', confirmedTs);
-      audit(
+      await audit(mgrId, 'BOOKING_CONFIRMED', 'Reservation', resId, 'Booking confirmed by concierge desk', 'Pending', 'Confirmed', confirmedTs);
+      await audit(
         mgrId,
         'BOOKING_CANCELLED',
         'Reservation',
@@ -250,63 +250,63 @@ withTransaction(() => {
       );
     } else {
       if (paid > 0) {
-        audit(mgrId, 'PAYMENT_RECORDED', 'Reservation', resId, `Payment received ${money(paid)} for ${resId}`, 'paid_gbp 0', `paid_gbp ${paid}`, paymentTs);
+        await audit(mgrId, 'PAYMENT_RECORDED', 'Reservation', resId, `Payment received ${money(paid)} for ${resId}`, 'paid_gbp 0', `paid_gbp ${paid}`, paymentTs);
       }
-      audit(mgrId, 'BOOKING_CONFIRMED', 'Reservation', resId, 'Booking confirmed by concierge desk', 'Pending', 'Confirmed', confirmedTs);
+      await audit(mgrId, 'BOOKING_CONFIRMED', 'Reservation', resId, 'Booking confirmed by concierge desk', 'Pending', 'Confirmed', confirmedTs);
 
       const arrivalDue = shiftHours(checkIn, inTime, -1);
       if (scenario.status === 'Checked-In') {
-        const arrId = insertHousekeeping('ARR', 'Arrival Preparation', 'Approved', arrivalDue, 1, 'All Good', 'Villa prepared and inspected before arrival.', confirmedTs);
-        audit(mgrId, 'HOUSEKEEPING_TASK_CREATED', 'HousekeepingTask', arrId, `Arrival Preparation due ${arrivalDue}`, null, 'Approved', confirmedTs);
-        audit(mgrId, 'CHECKED_IN', 'Reservation', resId, `Guest checked in at ${inTime}`, 'Confirmed', 'Checked-In', checkedInTs);
-        const clnId = insertHousekeeping('CLN', 'Checkout Turnover', 'Cleaning Started', shiftHours(checkOut, outTime, 1), 0, null, null, checkedInTs);
-        audit(mgrId, 'HOUSEKEEPING_TASK_CREATED', 'HousekeepingTask', clnId, `Checkout cleaning due ${shiftHours(checkOut, outTime, 1)}`, null, 'Cleaning Started', checkedInTs);
-        const svcId = insertTask('SVC', 'Guest Service', INHOUSE_SERVICE_TASKS[idx - 9], 'In Progress', checkOut, checkedInTs);
-        audit(mgrId, 'GUEST_SERVICE_TASK_CREATED', 'Task', svcId, INHOUSE_SERVICE_TASKS[idx - 9], null, 'In Progress', checkedInTs);
+        const arrId = await insertHousekeeping('ARR', 'Arrival Preparation', 'Approved', arrivalDue, 1, 'All Good', 'Villa prepared and inspected before arrival.', confirmedTs);
+        await audit(mgrId, 'HOUSEKEEPING_TASK_CREATED', 'HousekeepingTask', arrId, `Arrival Preparation due ${arrivalDue}`, null, 'Approved', confirmedTs);
+        await audit(mgrId, 'CHECKED_IN', 'Reservation', resId, `Guest checked in at ${inTime}`, 'Confirmed', 'Checked-In', checkedInTs);
+        const clnId = await insertHousekeeping('CLN', 'Checkout Turnover', 'Cleaning Started', shiftHours(checkOut, outTime, 1), 0, null, null, checkedInTs);
+        await audit(mgrId, 'HOUSEKEEPING_TASK_CREATED', 'HousekeepingTask', clnId, `Checkout cleaning due ${shiftHours(checkOut, outTime, 1)}`, null, 'Cleaning Started', checkedInTs);
+        const svcId = await insertTask('SVC', 'Guest Service', INHOUSE_SERVICE_TASKS[idx - 9], 'In Progress', checkOut, checkedInTs);
+        await audit(mgrId, 'GUEST_SERVICE_TASK_CREATED', 'Task', svcId, INHOUSE_SERVICE_TASKS[idx - 9], null, 'In Progress', checkedInTs);
         if (idx === 9) {
           const mntId = `MNT-DEMO-${nn}`;
-          db.prepare(
+          await db.prepare(
             `INSERT OR IGNORE INTO MaintenanceRequests (id, property_id, room_id, asset_id, category, title, description, priority, status, assigned_to, estimated_cost_gbp, due_date, created_at)
              VALUES (?, ?, ?, NULL, 'Wellness', 'Hot tub temperature check', 'Guest reported hot tub below temperature — engineer check requested during stay', 'HIGH', 'In Progress', ?, 120, '2026-12-16', ?)`
           ).run(mntId, villa.id, room.id, mgrId, checkedInTs);
-          audit(mgrId, 'MAINTENANCE_TASK_CREATED', 'MaintenanceRequest', mntId, 'Hot tub temperature check — In Progress', null, 'In Progress', `${checkIn} 18:30:00`);
+          await audit(mgrId, 'MAINTENANCE_TASK_CREATED', 'MaintenanceRequest', mntId, 'Hot tub temperature check — In Progress', null, 'In Progress', `${checkIn} 18:30:00`);
         }
       } else if (scenario.status === 'Checked-Out') {
-        audit(mgrId, 'CHECKED_IN', 'Reservation', resId, `Guest checked in at ${inTime}`, 'Confirmed', 'Checked-In', checkedInTs);
-        audit(mgrId, 'CHECKED_OUT', 'Reservation', resId, `Guest checked out at ${outTime}`, 'Checked-In', 'Checked-Out', checkedOutTs);
+        await audit(mgrId, 'CHECKED_IN', 'Reservation', resId, `Guest checked in at ${inTime}`, 'Confirmed', 'Checked-In', checkedInTs);
+        await audit(mgrId, 'CHECKED_OUT', 'Reservation', resId, `Guest checked out at ${outTime}`, 'Checked-In', 'Checked-Out', checkedOutTs);
         const packDue = shiftHours(checkOut, outTime, 1);
-        const clnId = insertHousekeeping('CLN', 'Checkout Turnover', 'Room Ready', packDue, 1, null, null, checkedOutTs);
-        insertHousekeeping('LINEN', 'Linen Strip & Laundry Dispatch', 'Approved', packDue, 1, null, null, checkedOutTs);
-        insertHousekeeping('KIT', 'Essential Kit Replacement', 'Approved', packDue, 1, null, null, checkedOutTs);
-        insertHousekeeping('FIN', 'Final Inspection', 'Approved', packDue, 1, 'All Good', 'Final inspection complete — villa ready for next arrival.', checkedOutTs);
+        const clnId = await insertHousekeeping('CLN', 'Checkout Turnover', 'Room Ready', packDue, 1, null, null, checkedOutTs);
+        await insertHousekeeping('LINEN', 'Linen Strip & Laundry Dispatch', 'Approved', packDue, 1, null, null, checkedOutTs);
+        await insertHousekeeping('KIT', 'Essential Kit Replacement', 'Approved', packDue, 1, null, null, checkedOutTs);
+        await insertHousekeeping('FIN', 'Final Inspection', 'Approved', packDue, 1, 'All Good', 'Final inspection complete — villa ready for next arrival.', checkedOutTs);
         const lndId = `LND-DEMO-${nn}`;
-        db.prepare(
+        await db.prepare(
           `INSERT OR IGNORE INTO LaundryRecords (id, property_id, item_id, quantity, stage, updated_at) VALUES (?, ?, 'ITEM-TOWEL-BATH', 6, 'Ready', ?)`
         ).run(lndId, villa.id, `${addDays(checkOut, 1)} 09:00:00`);
-        audit(mgrId, 'HOUSEKEEPING_COMPLETED', 'HousekeepingTask', clnId, 'Checkout turnover completed — villa Room Ready', 'Cleaning Started', 'Room Ready', `${addDays(checkOut, 1)} 08:15:00`);
-        audit(mgrId, 'LAUNDRY_COMPLETED', 'LaundryRecord', lndId, 'Linen wash completed and returned Ready', 'Washing', 'Ready', `${addDays(checkOut, 1)} 09:00:00`);
+        await audit(mgrId, 'HOUSEKEEPING_COMPLETED', 'HousekeepingTask', clnId, 'Checkout turnover completed — villa Room Ready', 'Cleaning Started', 'Room Ready', `${addDays(checkOut, 1)} 08:15:00`);
+        await audit(mgrId, 'LAUNDRY_COMPLETED', 'LaundryRecord', lndId, 'Linen wash completed and returned Ready', 'Washing', 'Ready', `${addDays(checkOut, 1)} 09:00:00`);
       } else {
         // FutureConfirmed (full / none / partial payment)
         const arrStatus = scenario.paidKind === 'none' ? 'Pending' : 'Assigned';
-        const arrId = insertHousekeeping('ARR', 'Arrival Preparation', arrStatus, arrivalDue, 0, null, null, confirmedTs);
-        audit(mgrId, 'HOUSEKEEPING_TASK_CREATED', 'HousekeepingTask', arrId, `Arrival Preparation due ${arrivalDue}`, null, arrStatus, confirmedTs);
+        const arrId = await insertHousekeeping('ARR', 'Arrival Preparation', arrStatus, arrivalDue, 0, null, null, confirmedTs);
+        await audit(mgrId, 'HOUSEKEEPING_TASK_CREATED', 'HousekeepingTask', arrId, `Arrival Preparation due ${arrivalDue}`, null, arrStatus, confirmedTs);
         if (scenario.paidKind === 'none') {
-          const payTaskId = insertTask('PAY', 'Payments', `Collect outstanding balance ${money(total)} before arrival`, 'Pending', addDays(checkIn, -7), confirmedTs);
-          audit(mgrId, 'OPERATIONAL_UPDATE', 'Task', payTaskId, `Balance payment follow-up created: ${money(total)} outstanding`, null, 'Pending', confirmedTs);
+          const payTaskId = await insertTask('PAY', 'Payments', `Collect outstanding balance ${money(total)} before arrival`, 'Pending', addDays(checkIn, -7), confirmedTs);
+          await audit(mgrId, 'OPERATIONAL_UPDATE', 'Task', payTaskId, `Balance payment follow-up created: ${money(total)} outstanding`, null, 'Pending', confirmedTs);
         } else if (scenario.paidKind === 'partial') {
-          const balTaskId = insertTask('BAL', 'Payments', `Collect remaining balance ${money(total - paid)} before arrival`, 'Pending', addDays(checkIn, -3), paymentTs);
-          audit(mgrId, 'OPERATIONAL_UPDATE', 'Task', balTaskId, `Balance payment follow-up created: ${money(total - paid)} outstanding`, null, 'Pending', paymentTs);
+          const balTaskId = await insertTask('BAL', 'Payments', `Collect remaining balance ${money(total - paid)} before arrival`, 'Pending', addDays(checkIn, -3), paymentTs);
+          await audit(mgrId, 'OPERATIONAL_UPDATE', 'Task', balTaskId, `Balance payment follow-up created: ${money(total - paid)} outstanding`, null, 'Pending', paymentTs);
         } else {
-          const welId = insertTask('WELC', 'Guest Service', WELCOME_TASKS[idx], 'Pending', checkIn, confirmedTs);
-          audit(mgrId, 'GUEST_SERVICE_TASK_CREATED', 'Task', welId, WELCOME_TASKS[idx], null, 'Pending', confirmedTs);
+          const welId = await insertTask('WELC', 'Guest Service', WELCOME_TASKS[idx], 'Pending', checkIn, confirmedTs);
+          await audit(mgrId, 'GUEST_SERVICE_TASK_CREATED', 'Task', welId, WELCOME_TASKS[idx], null, 'Pending', confirmedTs);
         }
       }
     }
     createdCount += 1;
     console.log(`seeded ${resId}: ${villa.id} ${villa.name} | ${scenario.status} | paid ${money(paid)}/${money(total)} | ${checkIn} -> ${checkOut} | room ${room.id}`);
-  });
+  }
 });
 
-const demoBookings = db.prepare("SELECT COUNT(*) AS c FROM Reservations WHERE id LIKE 'RES-DEMO-%'").get().c;
-const demoAudits = db.prepare("SELECT COUNT(*) AS c FROM AuditLogs WHERE id LIKE 'AUD-DEMO-%'").get().c;
+const demoBookings = (await db.prepare("SELECT COUNT(*) AS c FROM Reservations WHERE id LIKE 'RES-DEMO-%'").get()).c;
+const demoAudits = (await db.prepare("SELECT COUNT(*) AS c FROM AuditLogs WHERE id LIKE 'AUD-DEMO-%'").get()).c;
 console.log(`Demo environment ready: ${demoBookings} bookings, ${demoAudits} audit records (created ${createdCount}, skipped existing ${skippedCount}).`);

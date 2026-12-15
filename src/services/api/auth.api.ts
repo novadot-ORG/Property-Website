@@ -143,7 +143,7 @@ export interface VillaReviewRecord {
   id: string;
   property_id: string;
   guest_name: string;
-  guest_email: string;
+  is_own: boolean;
   rating: number;
   title: string | null;
   body: string;
@@ -154,12 +154,16 @@ export interface VillaReviewRecord {
 export async function getPublicReviews(
   propertyId: string
 ): Promise<{ property_id: string; average: number; count: number; reviews: VillaReviewRecord[] }> {
+  const token = getGuestSession()?.token;
   const response = await apiClient.get<{
     property_id: string;
     average: number;
     count: number;
     reviews: VillaReviewRecord[];
-  }>('/public/reviews', { params: { property_id: propertyId } });
+  }>('/public/reviews', {
+    params: { property_id: propertyId },
+    ...(token ? guestHeaders(token) : {}),
+  });
   return response.data;
 }
 
@@ -313,7 +317,8 @@ export const authApi = {
   },
 
   logout: async (): Promise<void> => {
-    await apiClient.post('/auth/logout');
+    const token = getGuestSession()?.token;
+    if (token) await apiClient.post('/auth/logout', {}, guestHeaders(token));
   },
 
   me: async (): Promise<AuthResponse> => {

@@ -1,11 +1,17 @@
 import crypto from 'node:crypto';
 import { db } from './db.mjs';
 
-const JWT_SECRET = process.env.AUREVA_JWT_SECRET || 'aureva-dev-secret-change-in-production';
-const revokedTokens = new Set();
+if (process.env.NODE_ENV === 'production' && (process.env.AUREVA_JWT_SECRET?.length ?? 0) < 32) {
+  throw new Error('AUREVA_JWT_SECRET is required in production (minimum 32 characters)');
+}
+const JWT_SECRET = process.env.AUREVA_JWT_SECRET || crypto.randomBytes(32);
 
-export function revokeToken(token) {
-  if (token) revokedTokens.add(token);
+
+export async function revokeToken(token) {
+  const session = await verifyToken(token);
+  if (!session) return;
+  await db.exec('DELETE FROM RevokedTokens WHERE expires_at <= UNIX_TIMESTAMP()');
+  await db.prepare('INSERT OR IGNORE INTO RevokedTokens (jti, expires_at) VALUES (?, ?)').run(session.jti, session.exp);
 }
 
 function base64UrlEncode(input) {
@@ -24,7 +30,7 @@ function base64UrlDecode(str) {
 export function signToken(payload, expiresInSeconds = 60 * 60 * 12) {
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const now = Math.floor(Date.now() / 1000);
-  const body = base64UrlEncode(JSON.stringify({ ...payload, iat: now, exp: now + expiresInSeconds }));
+  const body = base64UrlEncode(JSON.stringify({ ...payload, jti: crypto.randomUUID(), iat: now, exp: now + expiresInSeconds }));
   const sig = crypto
     .createHmac('sha256', JWT_SECRET)
     .update(`${header}.${body}`)
@@ -35,8 +41,8 @@ export function signToken(payload, expiresInSeconds = 60 * 60 * 12) {
   return `${header}.${body}.${sig}`;
 }
 
-export function verifyToken(token) {
-  if (!token || typeof token !== 'string' || revokedTokens.has(token)) return null;
+export async function verifyToken(token) {
+  if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [header, body, sig] = parts;
@@ -54,15 +60,16 @@ export function verifyToken(token) {
   }
   try {
     const parsed = JSON.parse(base64UrlDecode(body));
-    if (parsed.exp && parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    if (!parsed.jti || !Number.isFinite(parsed.exp) || parsed.exp <= Math.floor(Date.now() / 1000)) return null;
+    if (await db.prepare('SELECT 1 FROM RevokedTokens WHERE jti = ?').get(parsed.jti)) return null;
     return parsed;
   } catch {
     return null;
   }
 }
 
-export function getUserWithRoles(userId) {
-  const user = db
+export async function getUserWithRoles(userId) {
+  const user = await db
     .prepare(
       `SELECT u.id, u.email, u.full_name, u.department, u.mobile, u.is_active, u.villa_id, p.name AS villa_name
        FROM Users u LEFT JOIN Properties p ON p.id = u.villa_id
@@ -70,14 +77,14 @@ export function getUserWithRoles(userId) {
     )
     .get(userId);
   if (!user || !user.is_active) return null;
-  const roles = db
+  const roles = await db
     .prepare(
       `SELECT r.id, r.name, r.scope FROM Roles r
        JOIN UserRoles ur ON ur.role_id = r.id
        WHERE ur.user_id = ?`
     )
     .all(userId);
-  const assignedVillas = db
+  const assignedVillas = await db
     .prepare(
       `SELECT p.id, p.name, p.region FROM UserVillaAssignments uva
        JOIN Properties p ON p.id = uva.villa_id
@@ -88,10 +95,10 @@ export function getUserWithRoles(userId) {
   return { ...user, roles, assignedVillas };
 }
 
-export function authenticateRequest(req) {
+export async function authenticateRequest(req) {
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-  const decoded = verifyToken(token);
+  const decoded = await verifyToken(token);
   if (!decoded?.sub) return null;
   return getUserWithRoles(decoded.sub);
 }

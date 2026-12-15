@@ -11,7 +11,7 @@ export interface MembershipTier {
   benefits: string[];
 }
 
-export const MEMBERSHIP_TIERS: MembershipTier[] = [
+export const MEMBERSHIP_TIERS: [MembershipTier, MembershipTier, ...MembershipTier[]] = [
   {
     id: 'Seasonal Retreat',
     badge: 'Essential',

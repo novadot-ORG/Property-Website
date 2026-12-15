@@ -11,6 +11,7 @@ import { PageHead } from '@/components/common/PageHead';
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy } from '@/utils/date';
 import {
+  authApi,
   clearGuestSession,
   getGuestBookings,
   getGuestMembership,
@@ -122,6 +123,7 @@ export function GuestProfilePage() {
   }, [expandedBookingId]);
 
   const handleSignOut = () => {
+    void authApi.logout().catch(() => {});
     clearGuestSession();
     navigate(ROUTES.home);
   };

@@ -24,6 +24,8 @@ import { Badge } from '@/components/ui/Badge';
 
 type OpsTab = 'my-villa' | 'alerts';
 
+// The dashboard replaced the local-only caretaker workspace.
+const legacyWorkspaceEnabled = false;
 const OPS_TABS: OpsTab[] = ['my-villa', 'alerts'];
 
 interface BuyRequest {
@@ -65,17 +67,19 @@ function parseWholeNumber(value: string): number {
 
 export function OperationsAdminPage() {
   const [user, setUser] = useState<AdminUser | null>(null);
-  const [email, setEmail] = useState('ops@aureva.co.uk');
-  const [password, setPassword] = useState('Operations123!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const [searchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
   const tab: OpsTab = OPS_TABS.includes(tabParam as OpsTab) ? (tabParam as OpsTab) : 'my-villa';
-  const [villaProfile, setVillaProfile] = useState<CaretakerProfile>(() => loadCaretakerProfiles()[0]!);
+  const [villaProfile, setVillaProfile] = useState<CaretakerProfile>(() => loadCaretakerProfiles()[0] ?? {
+    id: '', email: '', name: '', commissionRatePct: 0, assignedVillas: [],
+  });
   const [selectedVillaId, setSelectedVillaId] = useState<string>(
-    () => searchParams.get('villa') || loadCaretakerProfiles()[0]!.assignedVillas[0]!.id
+    () => searchParams.get('villa') || villaProfile.assignedVillas[0]?.id || ''
   );
 
   useEffect(() => {
@@ -356,6 +360,7 @@ export function OperationsAdminPage() {
   useEffect(() => {
     if (!user) return;
     const profiles = loadCaretakerProfiles();
+    if (!profiles.length) return;
     const isSuperAccount = user.roles.some((r) => r.scope === 'super');
     const assignedIds = !isSuperAccount
       ? user.assignedVillas?.length

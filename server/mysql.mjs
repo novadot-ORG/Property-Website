@@ -1,4 +1,5 @@
 import mysql from 'mysql2/promise';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 const MYSQL_CONFIG = {
   host: process.env.MYSQL_HOST || '127.0.0.1',
@@ -13,21 +14,34 @@ const MYSQL_CONFIG = {
 };
 
 let pool = null;
+const txStorage = new AsyncLocalStorage();
+
+function normalizeParams(params) {
+  return params.map((v) => (v === undefined ? null : v));
+}
 
 export async function getPool() {
   if (pool) return pool;
   const { database, ...baseConfig } = MYSQL_CONFIG;
   const initConn = await mysql.createConnection(baseConfig);
-  await initConn.query(`CREATE DATABASE IF NOT EXISTS \`${database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  await initConn.query(
+    `CREATE DATABASE IF NOT EXISTS \`${database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+  );
   await initConn.end();
 
   pool = mysql.createPool(MYSQL_CONFIG);
   return pool;
 }
 
-export async function all(sql, params = []) {
+export async function exec(sql) {
   const p = await getPool();
-  const [rows] = await p.execute(sql, params);
+  await p.query(sql);
+}
+
+export async function all(sql, params = []) {
+  const activeConn = txStorage.getStore();
+  const executor = activeConn || (await getPool());
+  const [rows] = await executor.query(sql, normalizeParams(params));
   return rows;
 }
 
@@ -37,17 +51,22 @@ export async function get(sql, params = []) {
 }
 
 export async function run(sql, params = []) {
-  const p = await getPool();
-  const [result] = await p.execute(sql, params);
+  const activeConn = txStorage.getStore();
+  const executor = activeConn || (await getPool());
+  const [result] = await executor.query(sql, normalizeParams(params));
   return result;
 }
 
 export async function transaction(fn) {
+  const activeConn = txStorage.getStore();
+  if (activeConn) {
+    return fn(activeConn);
+  }
   const p = await getPool();
   const conn = await p.getConnection();
   try {
     await conn.beginTransaction();
-    const res = await fn(conn);
+    const res = await txStorage.run(conn, () => fn(conn));
     await conn.commit();
     return res;
   } catch (err) {

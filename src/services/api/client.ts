@@ -6,7 +6,9 @@ export interface ApiError {
   code?: string;
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+export const API_BASE_URL = import.meta.env.PROD
+  ? '/api'
+  : import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api';
 
 /**
  * Centralised Axios instance for AUREVA backend communication.

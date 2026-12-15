@@ -38,8 +38,8 @@ function userCategoryOf(u: SuperUser): 'super' | 'operations' | 'guest' {
 export function SuperAdminPage() {
   const navigate = useNavigate();
   const [user, setUser] = useState<AdminUser | null>(null);
-  const [email, setEmail] = useState('super@aureva.co.uk');
-  const [password, setPassword] = useState('SuperAdmin123!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<Awaited<ReturnType<typeof adminApi.getSuperDashboard>> | null>(null);
   const [caretakers, setCaretakers] = useState<CaretakerProfile[]>(() => loadCaretakerProfiles());
@@ -565,20 +565,36 @@ export function SuperAdminPage() {
             </div>
           )}
           <div className="mt-6 space-y-4">
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-3 py-2.5 text-sm"
-              required
-            />
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-3 py-2.5 text-sm"
-              required
-            />
+            <div>
+              <label htmlFor="super-email" className="block text-sm font-medium text-[#5B4632]">
+                Email address
+              </label>
+              <input
+                id="super-email"
+                name="email"
+                type="email"
+                autoComplete="username"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-3 py-2.5 text-sm text-[#241B13]"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="super-password" className="block text-sm font-medium text-[#5B4632]">
+                Password
+              </label>
+              <input
+                id="super-password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-3 py-2.5 text-sm text-[#241B13]"
+                required
+              />
+            </div>
             <button
               type="submit"
               className="w-full rounded-xl bg-[#241B13] py-3 text-xs font-medium tracking-[0.14em] uppercase text-[#F4D9A0]"
@@ -658,8 +674,8 @@ export function SuperAdminPage() {
                       </td>
                       <td className="py-3 pr-4 text-[#5B4632]">{p.region}</td>
                       <td className="py-3 pr-4">
-                        <p className="font-medium text-[#241B13]">{p.manager_name || 'Arthur Pendelton'}</p>
-                        <p className="text-xs text-[#5B4632]">{p.manager_email || 'ops@aureva.co.uk'}</p>
+                        <p className="font-medium text-[#241B13]">{p.manager_name || 'Unassigned'}</p>
+                        <p className="text-xs text-[#5B4632]">{p.manager_email || ''}</p>
                       </td>
                       <td className="py-3 pr-4 text-xs text-[#5B4632]">
                         <span className="font-semibold text-[#9A5A17]">

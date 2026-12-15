@@ -19,6 +19,16 @@ const fieldInputClass =
 const fieldSelectClass =
   'mt-1 w-full rounded-xl border border-[#EAE0D0] bg-white px-3 py-2 text-sm text-[#241B13]';
 
+const emptyLaundryDraft = {
+  property_id: '',
+  item_id: '',
+  clothes_type: 'Bath Towels',
+  quantity: '1',
+  given_time: '',
+  expected_time: '',
+  stage: 'Dirty',
+};
+
 export function OpsLaundryPage() {
   const navigate = useNavigate();
   const { villaName } = useActiveVilla();
@@ -33,15 +43,7 @@ export function OpsLaundryPage() {
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('All');
   const [showAddRecord, setShowAddRecord] = useState(false);
-  const [draft, setDraft] = useState({
-    property_id: '',
-    item_id: '',
-    clothes_type: 'Bath Towels',
-    quantity: '1',
-    given_time: '',
-    expected_time: '',
-    stage: 'Dirty',
-  });
+  const [draft, setDraft] = useState(emptyLaundryDraft);
   const [addError, setAddError] = useState<string | null>(null);
   const [actingRecordId, setActingRecordId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);

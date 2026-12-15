@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 
-const server = spawn('node', ['server/index.mjs'], {
+const server = spawn('node', ['--env-file-if-exists=.env', 'server/index.mjs'], {
   env: { ...process.env, PORT: '4014' },
   stdio: 'pipe',
 });
@@ -18,12 +18,12 @@ async function api(pathUrl, options = {}) {
 }
 
 async function waitForHealth() {
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 240; i++) {
     try {
       const r = await api('/health');
       if (r.status === 200) return;
     } catch {
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 500));
     }
   }
   throw new Error('Server failed to start');
@@ -77,7 +77,34 @@ try {
       quantity: 2,
     }),
   });
-  assert.equal(tx.status, 200);
+  if (tx.status === 409) {
+    // Earlier runs may have drained the warehouse (persistent DB): restock it
+    // from Room 01, then retry the forward transfer.
+    const restock = await api('/ops/inventory/transfer', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opsToken}` },
+      body: JSON.stringify({
+        itemId: 'ITEM-TOWEL-BATH',
+        fromLocationId: 'LOC-VILLA01-R1',
+        toLocationId: 'LOC-WAREHOUSE',
+        quantity: 2,
+      }),
+    });
+    assert.equal(restock.status, 200, 'restock transfer should succeed');
+    const retry = await api('/ops/inventory/transfer', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opsToken}` },
+      body: JSON.stringify({
+        itemId: 'ITEM-TOWEL-BATH',
+        fromLocationId: 'LOC-WAREHOUSE',
+        toLocationId: 'LOC-VILLA01-R1',
+        quantity: 2,
+      }),
+    });
+    assert.equal(retry.status, 200);
+  } else {
+    assert.equal(tx.status, 200);
+  }
 
   const closeTask = await api(`/ops/tasks/${task.body.id}`, {
     method: 'PATCH',

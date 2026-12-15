@@ -293,6 +293,7 @@ export function AdminSidebar({
   }, [scope, pathname]);
 
   const handleSignOut = () => {
+    void adminApi.logout().catch(() => {});
     setAdminToken(null);
     window.location.href = scope === 'super' ? '/admin/super' : '/admin/operations';
   };

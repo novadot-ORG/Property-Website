@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 
-const server = spawn('node', ['server/index.mjs'], {
+const server = spawn('node', ['--env-file-if-exists=.env', 'server/index.mjs'], {
   env: { ...process.env, PORT: '4008' },
   stdio: 'pipe',
 });
@@ -18,12 +18,12 @@ async function api(pathUrl, options = {}) {
 }
 
 async function waitForHealth() {
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 240; i++) {
     try {
       const r = await api('/health');
       if (r.status === 200) return;
     } catch {
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 500));
     }
   }
   throw new Error('Server failed to start');

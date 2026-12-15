@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { db, hashPassword, initDatabase, verifyPassword, withTransaction } from './db.mjs';
 import { authenticateRequest, getUserWithRoles, hasScope, revokeToken, signToken } from './auth.mjs';
 
-initDatabase();
+await initDatabase();
 
 const PORT = Number(process.env.PORT || 4000);
 
@@ -55,25 +55,25 @@ const PERMISSION_CATALOG = [
   ['settings', 'edit'],
 ];
 
-function ensurePermissionsSeeded() {
-  const count = db.prepare('SELECT COUNT(*) as c FROM Permissions').get().c;
+async function ensurePermissionsSeeded() {
+  const count = (await db.prepare('SELECT COUNT(*) as c FROM Permissions').get()).c;
   if (count > 0) {
     // Reconcile with actual endpoint enforcement: operations-scope roles must not
     // hold reservations create/delete or any users permissions (Super-only APIs).
-    db.prepare(
+    await db.prepare(
       `DELETE FROM RolePermissions
        WHERE permission_id IN (SELECT id FROM Permissions WHERE action = 'delete' OR module = 'users' OR (module = 'reservations' AND action = 'create'))
          AND role_id IN (SELECT id FROM Roles WHERE scope = 'operations')`
     ).run();
     return;
   }
-  withTransaction(() => {
+  await withTransaction(async () => {
     const insertPerm = db.prepare('INSERT OR IGNORE INTO Permissions (id, module, action) VALUES (?, ?, ?)');
     for (const [module, action] of PERMISSION_CATALOG) {
-      insertPerm.run(`PERM-${module}-${action}`, module, action);
+      await insertPerm.run(`PERM-${module}-${action}`, module, action);
     }
-    const permissions = db.prepare('SELECT * FROM Permissions').all();
-    const roles = db.prepare('SELECT * FROM Roles').all();
+    const permissions = await db.prepare('SELECT * FROM Permissions').all();
+    const roles = await db.prepare('SELECT * FROM Roles').all();
     const insertRolePerm = db.prepare('INSERT OR IGNORE INTO RolePermissions (role_id, permission_id) VALUES (?, ?)');
     for (const role of roles) {
       for (const perm of permissions) {
@@ -81,7 +81,7 @@ function ensurePermissionsSeeded() {
           role.scope === 'super'
             ? true
             : !['users', 'cms', 'analytics', 'audit'].includes(perm.module) && perm.action !== 'delete';
-        if (granted) insertRolePerm.run(role.id, perm.id);
+        if (granted) await insertRolePerm.run(role.id, perm.id);
       }
     }
   });
@@ -160,17 +160,17 @@ function computeBookingPricing(property, nights, tierId) {
   };
 }
 
-function expireStaleMembership(email) {
-  db.prepare(
+async function expireStaleMembership(email) {
+  await db.prepare(
     `UPDATE Memberships SET status = 'Expired', updated_at = datetime('now')
      WHERE email = ? AND status = 'Active' AND expires_at IS NOT NULL AND expires_at < datetime('now')`
   ).run(email);
 }
 
-function activeMembershipTierId(email) {
+async function activeMembershipTierId(email) {
   if (!email) return null;
-  expireStaleMembership(email);
-  const row = db
+  await expireStaleMembership(email);
+  const row = await db
     .prepare(
       `SELECT tier FROM Memberships
        WHERE email = ? AND status = 'Active'
@@ -190,11 +190,11 @@ const MEMBERSHIP_SELECT = `
           ORDER BY mp.paid_at DESC LIMIT 1) AS paid_at
   FROM Memberships m`;
 
-function latestMembershipForEmail(email) {
+async function latestMembershipForEmail(email) {
   if (!email) return null;
-  expireStaleMembership(email);
+  await expireStaleMembership(email);
   return (
-    db
+    await db
       .prepare(
         `${MEMBERSHIP_SELECT}
          WHERE m.email = ? AND m.status != 'Cancelled'
@@ -206,20 +206,20 @@ function latestMembershipForEmail(email) {
 
 // Lazily auto-assign scheduled housekeeping work once its start time arrives
 // (e.g. the post-checkout pack due 1 hour after the guest leaves).
-function activateDueHousekeepingTasks() {
+async function activateDueHousekeepingTasks() {
   const now = new Date();
-  const pending = db
+  const pending = await db
     .prepare("SELECT id, due_date FROM HousekeepingTasks WHERE status = 'Pending' AND due_date IS NOT NULL")
     .all();
   const stmt = db.prepare("UPDATE HousekeepingTasks SET status = 'Assigned' WHERE id = ? AND status = 'Pending'");
   for (const task of pending) {
     const due = parseLocalDateTime(task.due_date);
-    if (due && due <= now) stmt.run(task.id);
+    if (due && due <= now) await stmt.run(task.id);
   }
 }
 
-function createCheckoutTurnoverTask(propertyId, checkoutDate, checkoutTime) {
-  const room = db.prepare('SELECT id FROM Rooms WHERE property_id = ? LIMIT 1').get(propertyId);
+async function createCheckoutTurnoverTask(propertyId, checkoutDate, checkoutTime) {
+  const room = await db.prepare('SELECT id FROM Rooms WHERE property_id = ? LIMIT 1').get(propertyId);
   if (!room) return null;
   // Post-checkout villa-management work pack: every job is auto-assigned to
   // Hannah Mercer (usr-hk) and starts 1 hour after the guest checks out —
@@ -236,17 +236,17 @@ function createCheckoutTurnoverTask(propertyId, checkoutDate, checkoutTime) {
   let firstId = null;
   for (const taskType of workTypes) {
     const id = `HK-${crypto.randomUUID().slice(0, 6)}`;
-    db.prepare(
+    await db.prepare(
       "INSERT INTO HousekeepingTasks (id, property_id, room_id, task_type, status, assigned_to, due_date) VALUES (?, ?, ?, ?, 'Pending', 'usr-hk', ?)"
     ).run(id, propertyId, room.id, taskType, workStart);
     if (!firstId) firstId = id;
   }
   // Room clothes/towels from this room go to laundry as a Dirty record when a requirement quantity is known.
-  const towelRequirement = db
+  const towelRequirement = await db
     .prepare('SELECT required_quantity FROM RoomInventoryRequirements WHERE room_id = ? AND item_id = ?')
     .get(room.id, 'ITEM-TOWEL-BATH');
   if (towelRequirement && Number(towelRequirement.required_quantity) > 0) {
-    db.prepare(
+    await db.prepare(
       "INSERT INTO LaundryRecords (id, property_id, item_id, quantity, stage) VALUES (?, ?, 'ITEM-TOWEL-BATH', ?, 'Dirty')"
     ).run(
       `LND-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
@@ -254,24 +254,24 @@ function createCheckoutTurnoverTask(propertyId, checkoutDate, checkoutTime) {
       Number(towelRequirement.required_quantity)
     );
   }
-  db.prepare("UPDATE Rooms SET cleaning_status = 'Pending' WHERE id = ?").run(room.id);
+  await db.prepare("UPDATE Rooms SET cleaning_status = 'Pending' WHERE id = ?").run(room.id);
   return firstId;
 }
 
-function createArrivalPreparationTask(propertyId, checkInDate, checkInTime) {
-  const room = db.prepare('SELECT id FROM Rooms WHERE property_id = ? LIMIT 1').get(propertyId);
+async function createArrivalPreparationTask(propertyId, checkInDate, checkInTime) {
+  const room = await db.prepare('SELECT id FROM Rooms WHERE property_id = ? LIMIT 1').get(propertyId);
   if (!room) return null;
   const id = `HK-${crypto.randomUUID().slice(0, 6)}`;
   // Pre-arrival inspection is due 1 hour before the guest's check-in time.
   const dueDateTime = shiftDateTimeIso(checkInDate, checkInTime || '15:00', -1);
-  db.prepare(
+  await db.prepare(
     "INSERT INTO HousekeepingTasks (id, property_id, room_id, task_type, status, assigned_to, due_date) VALUES (?, ?, ?, 'Arrival Preparation', 'Pending', 'usr-hk', ?)"
   ).run(id, propertyId, room.id, dueDateTime);
   return id;
 }
 
-function logAudit(userId, action, entityType, entityId, details, opts = {}) {
-  db.prepare(
+async function logAudit(userId, action, entityType, entityId, details, opts = {}) {
+  await db.prepare(
     'INSERT INTO AuditLogs (id, user_id, action, entity_type, entity_id, details, villa_id, previous_value, new_value) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(
     `AUD-${crypto.randomUUID().slice(0, 8)}`,
@@ -308,13 +308,13 @@ const server = http.createServer(async (req, res) => {
     // Auth: Login
     if (pathname === '/api/auth/login' && req.method === 'POST') {
       const { email, password } = await readBody(req);
-      const user = db.prepare('SELECT * FROM Users WHERE email = ?').get(String(email || '').trim().toLowerCase());
+      const user = await db.prepare('SELECT * FROM Users WHERE email = ?').get(String(email || '').trim().toLowerCase());
       if (!user || !verifyPassword(String(password || ''), user.password_hash)) {
         return sendJson(res, 401, { error: 'Invalid email or password' });
       }
-      const fullUser = getUserWithRoles(user.id);
+      const fullUser = await getUserWithRoles(user.id);
       const token = signToken({ sub: user.id });
-      logAudit(user.id, 'LOGIN', 'User', user.id, `Logged in as ${user.email}`);
+      await logAudit(user.id, 'LOGIN', 'User', user.id, `Logged in as ${user.email}`);
       return sendJson(res, 200, { token, user: fullUser });
     }
 
@@ -340,35 +340,35 @@ const server = http.createServer(async (req, res) => {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         return sendJson(res, 400, { error: 'Please enter a valid email address' });
       }
-      const existing = db.prepare('SELECT id FROM Users WHERE email = ?').get(cleanEmail);
+      const existing = await db.prepare('SELECT id FROM Users WHERE email = ?').get(cleanEmail);
       if (existing) {
         return sendJson(res, 409, { error: 'An account with this email already exists. Please sign in instead.' });
       }
       const id = `usr-guest-${crypto.randomUUID().slice(0, 8)}`;
-      db.prepare('INSERT INTO Users (id, email, password_hash, full_name, department, mobile, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      await db.prepare('INSERT INTO Users (id, email, password_hash, full_name, department, mobile, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(id, cleanEmail, hashPassword(cleanPassword), `${cleanFirst} ${cleanLast}`, 'Guest', cleanMobile, 1);
-      const fullUser = getUserWithRoles(id);
+      const fullUser = await getUserWithRoles(id);
       const token = signToken({ sub: id });
-      logAudit(id, 'REGISTER', 'User', id, `Guest account created for ${cleanEmail}`);
+      await logAudit(id, 'REGISTER', 'User', id, `Guest account created for ${cleanEmail}`);
       return sendJson(res, 201, { token, user: fullUser });
     }
 
     // Auth: Me
     if (pathname === '/api/auth/me' && req.method === 'GET') {
-      const user = authenticateRequest(req);
+      const user = await authenticateRequest(req);
       if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
       return sendJson(res, 200, { user });
     }
 
     // Auth: Update my profile / change my password (any signed-in user, self only)
     if (pathname === '/api/auth/me' && req.method === 'PATCH') {
-      const authUser = authenticateRequest(req);
+      const authUser = await authenticateRequest(req);
       if (!authUser) return sendJson(res, 401, { error: 'Unauthorized' });
       const { full_name, mobile, department, current_password, new_password } = await readBody(req);
       if (mobile !== undefined && String(mobile).trim() && !/^[+0-9][0-9\s\-()]{6,19}$/.test(String(mobile).trim())) {
         return sendJson(res, 400, { error: 'Enter a valid mobile number' });
       }
-      const account = db.prepare('SELECT * FROM Users WHERE id = ?').get(authUser.id);
+      const account = await db.prepare('SELECT * FROM Users WHERE id = ?').get(authUser.id);
       if (!account) return sendJson(res, 404, { error: 'User not found' });
       let newHash = null;
       if (new_password !== undefined && String(new_password).length > 0) {
@@ -380,7 +380,7 @@ const server = http.createServer(async (req, res) => {
         }
         newHash = hashPassword(String(new_password));
       }
-      db.prepare(
+      await db.prepare(
         `UPDATE Users
          SET full_name = COALESCE(?, full_name), mobile = COALESCE(?, mobile),
              department = COALESCE(?, department), password_hash = COALESCE(?, password_hash)
@@ -392,17 +392,17 @@ const server = http.createServer(async (req, res) => {
         newHash,
         authUser.id
       );
-      logAudit(authUser.id, 'PROFILE_UPDATE', 'User', authUser.id, 'Updated own profile');
-      return sendJson(res, 200, { ok: true, user: getUserWithRoles(authUser.id) });
+      await logAudit(authUser.id, 'PROFILE_UPDATE', 'User', authUser.id, 'Updated own profile');
+      return sendJson(res, 200, { ok: true, user: await getUserWithRoles(authUser.id) });
     }
 
     // Auth: Logout (revokes session token)
     if (pathname === '/api/auth/logout' && req.method === 'POST') {
-      const user = authenticateRequest(req);
+      const user = await authenticateRequest(req);
       const authHeader = req.headers.authorization || '';
       const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
-      if (token) revokeToken(token);
-      if (user) logAudit(user.id, 'LOGOUT', 'User', user.id, 'Session ended');
+      if (token) await revokeToken(token);
+      if (user) await logAudit(user.id, 'LOGOUT', 'User', user.id, 'Session ended');
       return sendJson(res, 200, { ok: true });
     }
 
@@ -410,7 +410,7 @@ const server = http.createServer(async (req, res) => {
       const { email } = await readBody(req);
       const cleanEmail = String(email || '').trim().toLowerCase();
       if (!cleanEmail) return sendJson(res, 400, { error: 'Email is required' });
-      const account = db.prepare('SELECT * FROM Users WHERE email = ?').get(cleanEmail);
+      const account = await db.prepare('SELECT * FROM Users WHERE email = ?').get(cleanEmail);
       if (!account) {
         return sendJson(res, 200, {
           ok: true,
@@ -419,12 +419,12 @@ const server = http.createServer(async (req, res) => {
       }
       const resetToken = crypto.randomUUID().slice(0, 8).toUpperCase();
       const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
-      db.prepare('UPDATE Users SET reset_token = ?, reset_expires_at = ? WHERE id = ?').run(
+      await db.prepare('UPDATE Users SET reset_token = ?, reset_expires_at = ? WHERE id = ?').run(
         resetToken,
         expiresAt,
         account.id
       );
-      logAudit(account.id, 'PASSWORD_RESET_REQUESTED', 'User', account.id, `Reset code issued for ${cleanEmail}`, {
+      await logAudit(account.id, 'PASSWORD_RESET_REQUESTED', 'User', account.id, `Reset code issued for ${cleanEmail}`, {
         villaId: account.villa_id || undefined,
       });
       // Demo environment: no mail server is wired, so the code is returned to
@@ -444,15 +444,15 @@ const server = http.createServer(async (req, res) => {
       if (cleanPassword.length < 8) {
         return sendJson(res, 400, { error: 'New password must be at least 8 characters' });
       }
-      const account = db.prepare('SELECT * FROM Users WHERE reset_token = ?').get(cleanToken);
+      const account = await db.prepare('SELECT * FROM Users WHERE reset_token = ?').get(cleanToken);
       if (!account || !account.reset_expires_at || new Date(account.reset_expires_at).getTime() < Date.now()) {
         return sendJson(res, 400, { error: 'Reset code is invalid or expired — request a new one.' });
       }
-      db.prepare('UPDATE Users SET password_hash = ?, reset_token = NULL, reset_expires_at = NULL WHERE id = ?').run(
+      await db.prepare('UPDATE Users SET password_hash = ?, reset_token = NULL, reset_expires_at = NULL WHERE id = ?').run(
         hashPassword(cleanPassword),
         account.id
       );
-      logAudit(account.id, 'PASSWORD_RESET_COMPLETED', 'User', account.id, 'Password reset completed', {
+      await logAudit(account.id, 'PASSWORD_RESET_COMPLETED', 'User', account.id, 'Password reset completed', {
         villaId: account.villa_id || undefined,
       });
       return sendJson(res, 200, { ok: true, message: 'Password reset successful — sign in with your new password.' });
@@ -462,9 +462,9 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/public/availability' && req.method === 'GET') {
       const propertyId = url.searchParams.get('property_id');
       if (!propertyId) return sendJson(res, 400, { error: 'property_id is required' });
-      const property = db.prepare('SELECT id FROM Properties WHERE UPPER(id) = UPPER(?)').get(propertyId);
+      const property = await db.prepare('SELECT id FROM Properties WHERE UPPER(id) = UPPER(?)').get(propertyId);
       if (!property) return sendJson(res, 404, { error: 'Property not found' });
-      const booked = db
+      const booked = await db
         .prepare('SELECT check_in, check_out FROM Reservations WHERE property_id = ? AND status != ? ORDER BY check_in ASC')
         .all(property.id, 'Cancelled');
       return sendJson(res, 200, { property_id: property.id, booked });
@@ -473,9 +473,9 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/public/reviews' && req.method === 'GET') {
       const propertyId = url.searchParams.get('property_id');
       if (!propertyId) return sendJson(res, 400, { error: 'property_id is required' });
-      const property = db.prepare('SELECT id FROM Properties WHERE UPPER(id) = UPPER(?)').get(propertyId);
+      const property = await db.prepare('SELECT id FROM Properties WHERE UPPER(id) = UPPER(?)').get(propertyId);
       if (!property) return sendJson(res, 404, { error: 'Property not found' });
-      const reviews = db
+      const reviews = await db
         .prepare('SELECT * FROM Reviews WHERE property_id = ? ORDER BY created_at DESC')
         .all(property.id);
       const average = reviews.length
@@ -490,26 +490,26 @@ const server = http.createServer(async (req, res) => {
       if (!property_id || !check_in || !check_out) {
         return sendJson(res, 400, { error: 'Property, check-in and check-out are required' });
       }
-      const property = db.prepare('SELECT * FROM Properties WHERE UPPER(id) = UPPER(?)').get(property_id);
+      const property = await db.prepare('SELECT * FROM Properties WHERE UPPER(id) = UPPER(?)').get(property_id);
       if (!property) return sendJson(res, 404, { error: 'Property not found' });
       const nights = Math.round((new Date(check_out) - new Date(check_in)) / 86400000);
       if (!Number.isFinite(nights) || nights < 1) {
         return sendJson(res, 400, { error: 'Check-out must be after check-in' });
       }
-      const quoteUser = authenticateRequest(req);
-      const tierId = quoteUser ? activeMembershipTierId(quoteUser.email) : null;
+      const quoteUser = await authenticateRequest(req);
+      const tierId = quoteUser ? await activeMembershipTierId(quoteUser.email) : null;
       return sendJson(res, 200, { ok: true, property_id: property.id, pricing: computeBookingPricing(property, nights, tierId) });
     }
 
     // Guest self-service (any signed-in user; always scoped to the token's email)
     if (pathname.startsWith('/api/guest/')) {
-      const guestUser = authenticateRequest(req);
+      const guestUser = await authenticateRequest(req);
       if (!guestUser) return sendJson(res, 401, { error: 'Please sign in to continue' });
 
       if (pathname === '/api/guest/membership' && req.method === 'GET') {
-        const membership = latestMembershipForEmail(guestUser.email);
+        const membership = await latestMembershipForEmail(guestUser.email);
         const payments = membership
-          ? db
+          ? await db
               .prepare('SELECT * FROM MembershipPayments WHERE membership_id = ? ORDER BY paid_at DESC')
               .all(membership.id)
           : [];
@@ -526,13 +526,13 @@ const server = http.createServer(async (req, res) => {
         }
         const cleanBrand = String(card_brand || 'Card').trim().slice(0, 32) || 'Card';
         const fee = tier.annualFeeGbp;
-        const result = withTransaction(() => {
-          db.prepare(
+        const result = await withTransaction(async () => {
+          await db.prepare(
             `UPDATE Memberships SET status = 'Cancelled', expires_at = datetime('now'), updated_at = datetime('now')
              WHERE email = ? AND status = 'Active'`
           ).run(guestUser.email);
           const membershipId = `MEM-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-          db.prepare(
+          await db.prepare(
             `INSERT INTO Memberships (id, user_id, email, tier, annual_fee_gbp, status, preferred_region, annual_credit_total_gbp, annual_credit_remaining_gbp, starts_at, expires_at)
              VALUES (?, ?, ?, ?, ?, 'Active', 'Cotswolds', ?, ?, datetime('now'), datetime('now', '+1 year'))`
           ).run(
@@ -540,29 +540,29 @@ const server = http.createServer(async (req, res) => {
             tier.annualCreditGbp, tier.annualCreditGbp
           );
           const paymentId = `MPAY-${crypto.randomUUID().slice(0, 8)}`;
-          db.prepare(
+          await db.prepare(
             `INSERT INTO MembershipPayments (id, membership_id, guest_email, amount_gbp, card_brand, card_last4, status)
              VALUES (?, ?, ?, ?, ?, ?, 'Paid')`
           ).run(paymentId, membershipId, guestUser.email, fee, cleanBrand, cleanLast4);
-          logAudit(guestUser.id, 'MEMBERSHIP_PAYMENT', 'Membership', membershipId, `${tier_id} GBP ${fee} paid (simulated checkout)`, {
+          await logAudit(guestUser.id, 'MEMBERSHIP_PAYMENT', 'Membership', membershipId, `${tier_id} GBP ${fee} paid (simulated checkout)`, {
             newValue: membershipId,
           });
           return {
-            membership: db.prepare(`${MEMBERSHIP_SELECT} WHERE m.id = ?`).get(membershipId),
-            payment: db.prepare('SELECT * FROM MembershipPayments WHERE id = ?').get(paymentId),
+            membership: await db.prepare(`${MEMBERSHIP_SELECT} WHERE m.id = ?`).get(membershipId),
+            payment: await db.prepare('SELECT * FROM MembershipPayments WHERE id = ?').get(paymentId),
           };
         });
         return sendJson(res, 201, { ok: true, membership: result.membership, payment: result.payment });
       }
 
       if (pathname === '/api/guest/profile' && req.method === 'GET') {
-        const account = db
+        const account = await db
           .prepare('SELECT id, email, full_name, department, mobile, is_active, created_at FROM Users WHERE id = ?')
           .get(guestUser.id);
         const guest =
-          db.prepare('SELECT id, full_name, email, phone, preferences, created_at FROM Guests WHERE email = ?').get(guestUser.email) ??
+          await db.prepare('SELECT id, full_name, email, phone, preferences, created_at FROM Guests WHERE email = ?').get(guestUser.email) ??
           null;
-        const statsRow = db
+        const statsRow = await db
           .prepare(
             `SELECT COUNT(*) AS total_bookings,
                     COALESCE(SUM(CASE WHEN r.status = 'Cancelled' THEN 0 ELSE 1 END), 0) AS active_bookings,
@@ -576,7 +576,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, {
           user: { ...account, roles: guestUser.roles },
           guest,
-          membership: latestMembershipForEmail(guestUser.email),
+          membership: await latestMembershipForEmail(guestUser.email),
           stats: {
             totalBookings: statsRow.total_bookings,
             activeBookings: statsRow.active_bookings,
@@ -595,15 +595,15 @@ const server = http.createServer(async (req, res) => {
         const cleanMobile = typeof mobile === 'string' && mobile.trim() ? mobile.trim() : null;
         const cleanPrefs = typeof preferences === 'string' && preferences.trim() ? preferences.trim() : null;
 
-        db.prepare('UPDATE Users SET full_name = ?, mobile = ? WHERE id = ?').run(
+        await db.prepare('UPDATE Users SET full_name = ?, mobile = ? WHERE id = ?').run(
           cleanName,
           cleanMobile,
           guestUser.id
         );
 
-        const existingGuest = db.prepare('SELECT id FROM Guests WHERE email = ?').get(guestUser.email);
+        const existingGuest = await db.prepare('SELECT id FROM Guests WHERE email = ?').get(guestUser.email);
         if (existingGuest) {
-          db.prepare('UPDATE Guests SET full_name = ?, phone = ?, preferences = ? WHERE id = ?').run(
+          await db.prepare('UPDATE Guests SET full_name = ?, phone = ?, preferences = ? WHERE id = ?').run(
             cleanName,
             cleanMobile,
             cleanPrefs,
@@ -611,7 +611,7 @@ const server = http.createServer(async (req, res) => {
           );
         } else {
           const guestId = `GST-${crypto.randomUUID().slice(0, 8)}`;
-          db.prepare('INSERT INTO Guests (id, full_name, email, phone, preferences) VALUES (?, ?, ?, ?, ?)').run(
+          await db.prepare('INSERT INTO Guests (id, full_name, email, phone, preferences) VALUES (?, ?, ?, ?, ?)').run(
             guestId,
             cleanName,
             guestUser.email,
@@ -620,14 +620,14 @@ const server = http.createServer(async (req, res) => {
           );
         }
 
-        const account = db
+        const account = await db
           .prepare('SELECT id, email, full_name, department, mobile, is_active, created_at FROM Users WHERE id = ?')
           .get(guestUser.id);
         const guest =
-          db.prepare('SELECT id, full_name, email, phone, preferences, created_at FROM Guests WHERE email = ?').get(guestUser.email) ??
+          await db.prepare('SELECT id, full_name, email, phone, preferences, created_at FROM Guests WHERE email = ?').get(guestUser.email) ??
           null;
 
-        logAudit(guestUser.id, 'PROFILE_UPDATE', 'User', guestUser.id, 'Updated own profile');
+        await logAudit(guestUser.id, 'PROFILE_UPDATE', 'User', guestUser.id, 'Updated own profile');
         return sendJson(res, 200, {
           ok: true,
           user: { ...account, roles: guestUser.roles },
@@ -636,7 +636,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/guest/bookings' && req.method === 'GET') {
-        const bookings = db
+        const bookings = await db
           .prepare(
             `SELECT r.*, p.name AS property_name, p.slug AS property_slug, g.full_name AS guest_name, g.email AS guest_email, rm.name AS room_name
              FROM Reservations r
@@ -663,18 +663,18 @@ const server = http.createServer(async (req, res) => {
         if (!/^\d{2}:\d{2}$/.test(cleanInTime) || !/^\d{2}:\d{2}$/.test(cleanOutTime)) {
           return sendJson(res, 400, { error: 'Invalid check-in/check-out time (use HH:MM)' });
         }
-        const property = db.prepare('SELECT * FROM Properties WHERE UPPER(id) = UPPER(?)').get(property_id);
+        const property = await db.prepare('SELECT * FROM Properties WHERE UPPER(id) = UPPER(?)').get(property_id);
         if (!property) return sendJson(res, 404, { error: 'Property not found' });
         const dbPropertyId = property.id;
         let cleanRoomId = null;
         if (room_id) {
-          const roomRow = db.prepare('SELECT * FROM Rooms WHERE id = ?').get(String(room_id));
+          const roomRow = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(String(room_id));
           if (!roomRow || roomRow.property_id !== dbPropertyId) {
             return sendJson(res, 400, { error: 'Invalid room for this villa' });
           }
           cleanRoomId = roomRow.id;
         }
-        const todayRow = db.prepare("SELECT date('now') AS today").get();
+        const todayRow = await db.prepare("SELECT CURDATE() AS today").get();
         if (String(check_in) < todayRow.today) {
           return sendJson(res, 400, { error: 'Check-in cannot be in the past' });
         }
@@ -699,10 +699,10 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: `Party size exceeds the maximum of ${property.max_guests} guests` });
         }
         const cleanSpecialRequests = special_requests ? String(special_requests).trim().slice(0, 500) || null : null;
-        const tierId = activeMembershipTierId(guestUser.email);
+        const tierId = await activeMembershipTierId(guestUser.email);
         const pricing = computeBookingPricing(property, nights, tierId);
-        const created = withTransaction(() => {
-          const overlap = db
+        const created = await withTransaction(async () => {
+          const overlap = await db
             .prepare(
               `SELECT id FROM Reservations
                WHERE property_id = ? AND status != 'Cancelled'
@@ -710,10 +710,10 @@ const server = http.createServer(async (req, res) => {
             )
             .get(dbPropertyId, check_out, check_in);
           if (overlap) throw new Error('DOUBLE_BOOKING');
-          let guest = db.prepare('SELECT id FROM Guests WHERE email = ?').get(guestUser.email);
+          let guest = await db.prepare('SELECT id FROM Guests WHERE email = ?').get(guestUser.email);
           if (!guest) {
             const guestId = `GST-${crypto.randomUUID().slice(0, 8)}`;
-            db.prepare('INSERT INTO Guests (id, full_name, email) VALUES (?, ?, ?)').run(
+            await db.prepare('INSERT INTO Guests (id, full_name, email) VALUES (?, ?, ?)').run(
               guestId,
               guestUser.full_name,
               guestUser.email
@@ -721,7 +721,7 @@ const server = http.createServer(async (req, res) => {
             guest = { id: guestId };
           }
           const resId = `RES-${crypto.randomUUID().slice(0, 8)}`;
-          db.prepare(
+          await db.prepare(
             `INSERT INTO Reservations (id, property_id, guest_id, room_id, check_in, check_out, check_in_time, check_out_time, guests_count, adults_count, children_count, special_requests, discount_pct, discount_amount_gbp, cleaning_fee_gbp, concierge_fee_gbp, total_gbp, source, status)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Direct', 'Confirmed')`
           ).run(
@@ -730,8 +730,8 @@ const server = http.createServer(async (req, res) => {
             pricing.discountPct, pricing.discountAmountGbp, pricing.cleaningFeeGbp, pricing.conciergeFeeGbp,
             pricing.totalGbp
           );
-          createArrivalPreparationTask(dbPropertyId, check_in, cleanInTime);
-          logAudit(
+          await createArrivalPreparationTask(dbPropertyId, check_in, cleanInTime);
+          await logAudit(
             guestUser.id, 'GUEST_BOOKING_CREATE', 'Reservation', resId,
             `${dbPropertyId} (${check_in} to ${check_out}) — ${pricing.discountLabel}, total GBP ${pricing.totalGbp}${cleanSpecialRequests ? `; notes: ${cleanSpecialRequests}` : ''}`,
             { villaId: dbPropertyId, newValue: String(pricing.totalGbp) }
@@ -751,7 +751,7 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/guest/reviews' && req.method === 'POST') {
         const { property_id, rating, title, body } = await readBody(req);
         const property = property_id
-          ? db.prepare('SELECT id FROM Properties WHERE UPPER(id) = UPPER(?)').get(property_id)
+          ? await db.prepare('SELECT id FROM Properties WHERE UPPER(id) = UPPER(?)').get(property_id)
           : null;
         if (!property) return sendJson(res, 404, { error: 'Property not found' });
         const ratingValue = Number(rating);
@@ -761,7 +761,7 @@ const server = http.createServer(async (req, res) => {
         const cleanBody = String(body || '').trim();
         if (!cleanBody) return sendJson(res, 400, { error: 'Review text is required' });
         const cleanTitle = String(title || '').trim() || null;
-        const completedStay = db
+        const completedStay = await db
           .prepare(
             `SELECT r.id FROM Reservations r
              JOIN Guests g ON g.id = r.guest_id
@@ -776,50 +776,50 @@ const server = http.createServer(async (req, res) => {
             error: 'You can only review this villa after a completed stay.',
           });
         }
-        const guestRow = db.prepare('SELECT id FROM Guests WHERE email = ?').get(guestUser.email);
-        const existing = db
+        const guestRow = await db.prepare('SELECT id FROM Guests WHERE email = ?').get(guestUser.email);
+        const existing = await db
           .prepare('SELECT id FROM Reviews WHERE property_id = ? AND guest_email = ?')
           .get(property.id, guestUser.email);
         let reviewId;
         let updated = false;
         if (existing) {
-          db.prepare(
+          await db.prepare(
             'UPDATE Reviews SET rating = ?, title = ?, body = ?, guest_name = ?, updated_at = datetime(\'now\') WHERE id = ?'
           ).run(ratingValue, cleanTitle, cleanBody, guestUser.full_name, existing.id);
           reviewId = existing.id;
           updated = true;
-          logAudit(guestUser.id, 'REVIEW_UPDATE', 'Review', reviewId, `${property.id} rating ${ratingValue}`);
+          await logAudit(guestUser.id, 'REVIEW_UPDATE', 'Review', reviewId, `${property.id} rating ${ratingValue}`);
         } else {
           reviewId = `REV-${crypto.randomUUID().slice(0, 8)}`;
-          db.prepare(
+          await db.prepare(
             `INSERT INTO Reviews (id, property_id, guest_id, guest_name, guest_email, rating, title, body)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
           ).run(reviewId, property.id, guestRow ? guestRow.id : null, guestUser.full_name, guestUser.email, ratingValue, cleanTitle, cleanBody);
-          logAudit(guestUser.id, 'REVIEW_CREATE', 'Review', reviewId, `${property.id} rating ${ratingValue}`);
+          await logAudit(guestUser.id, 'REVIEW_CREATE', 'Review', reviewId, `${property.id} rating ${ratingValue}`);
         }
         return sendJson(res, updated ? 200 : 201, { ok: true, id: reviewId, updated });
       }
 
       if (pathname.startsWith('/api/guest/reviews/') && req.method === 'DELETE') {
         const reviewId = pathname.split('/').pop();
-        const existing = db.prepare('SELECT * FROM Reviews WHERE id = ?').get(reviewId);
+        const existing = await db.prepare('SELECT * FROM Reviews WHERE id = ?').get(reviewId);
         if (!existing) return sendJson(res, 404, { error: 'Review not found' });
         if (existing.guest_email !== guestUser.email) {
           return sendJson(res, 403, { error: 'You can only delete your own reviews' });
         }
-        db.prepare('DELETE FROM Reviews WHERE id = ?').run(reviewId);
-        logAudit(guestUser.id, 'REVIEW_DELETE', 'Review', reviewId, existing.property_id);
+        await db.prepare('DELETE FROM Reviews WHERE id = ?').run(reviewId);
+        await logAudit(guestUser.id, 'REVIEW_DELETE', 'Review', reviewId, existing.property_id);
         return sendJson(res, 200, { ok: true });
       }
     }
 
     // All /api/ops/* and /api/super/* require authentication
     if (pathname.startsWith('/api/ops') || pathname.startsWith('/api/super')) {
-      const user = authenticateRequest(req);
+      const user = await authenticateRequest(req);
       if (!user) return sendJson(res, 401, { error: 'Authentication required' });
 
       if (pathname.startsWith('/api/super') && !hasScope(user, 'super')) {
-        logAudit(user.id, 'ACCESS_DENIED', 'SuperAdmin', pathname, 'Operations role attempted Super Admin access');
+        await logAudit(user.id, 'ACCESS_DENIED', 'SuperAdmin', pathname, 'Operations role attempted Super Admin access');
         return sendJson(res, 403, { error: 'Forbidden: Super Admin privileges required' });
       }
 
@@ -866,17 +866,17 @@ const server = http.createServer(async (req, res) => {
         const pWhere = propertyId ? 'WHERE property_id = ?' : '';
         const pAnd = propertyId ? 'AND property_id = ?' : '';
 
-        const totalProperties = propertyId ? 1 : db.prepare('SELECT COUNT(*) as c FROM Properties').get().c;
-        const totalRooms = db.prepare(`SELECT COUNT(*) as c FROM Rooms ${pWhere}`).get(...pArgs).c;
-        const roomsReady = db.prepare(`SELECT COUNT(*) as c FROM Rooms WHERE cleaning_status = 'Room Ready' ${pAnd}`).get(...pArgs).c;
-        const roomsCleaning = db.prepare(`SELECT COUNT(*) as c FROM Rooms WHERE cleaning_status IN ('Pending', 'Assigned', 'Cleaning Started', 'Inspection Pending') ${pAnd}`).get(...pArgs).c;
-        const roomsMaintenance = db.prepare(`SELECT COUNT(*) as c FROM Rooms WHERE maintenance_status != 'Healthy' ${pAnd}`).get(...pArgs).c;
-        const totalInventoryItems = db.prepare('SELECT COUNT(*) as c FROM InventoryItems').get().c;
-        const brokenAppliances = db.prepare(`SELECT COUNT(*) as c FROM Assets WHERE status IN ('NOT WORKING', 'UNDER MAINTENANCE', 'REPLACEMENT REQUIRED') ${pAnd}`).get(...pArgs).c;
-        const pendingMaintenance = db.prepare(`SELECT COUNT(*) as c FROM MaintenanceRequests WHERE status != 'Verified' ${pAnd}`).get(...pArgs).c;
-        const pendingHousekeeping = db.prepare(`SELECT COUNT(*) as c FROM HousekeepingTasks WHERE status != 'Room Ready' ${pAnd}`).get(...pArgs).c;
-        const unresolvedAlerts = db.prepare(`SELECT COUNT(*) as c FROM Alerts WHERE status != 'Resolved' ${pAnd}`).get(...pArgs).c;
-        const shortages = db.prepare(
+        const totalProperties = propertyId ? 1 : (await db.prepare('SELECT COUNT(*) as c FROM Properties').get()).c;
+        const totalRooms = (await db.prepare(`SELECT COUNT(*) as c FROM Rooms ${pWhere}`).get(...pArgs)).c;
+        const roomsReady = (await db.prepare(`SELECT COUNT(*) as c FROM Rooms WHERE cleaning_status = 'Room Ready' ${pAnd}`).get(...pArgs)).c;
+        const roomsCleaning = (await db.prepare(`SELECT COUNT(*) as c FROM Rooms WHERE cleaning_status IN ('Pending', 'Assigned', 'Cleaning Started', 'Inspection Pending') ${pAnd}`).get(...pArgs)).c;
+        const roomsMaintenance = (await db.prepare(`SELECT COUNT(*) as c FROM Rooms WHERE maintenance_status != 'Healthy' ${pAnd}`).get(...pArgs)).c;
+        const totalInventoryItems = (await db.prepare('SELECT COUNT(*) as c FROM InventoryItems').get()).c;
+        const brokenAppliances = (await db.prepare(`SELECT COUNT(*) as c FROM Assets WHERE status IN ('NOT WORKING', 'UNDER MAINTENANCE', 'REPLACEMENT REQUIRED') ${pAnd}`).get(...pArgs)).c;
+        const pendingMaintenance = (await db.prepare(`SELECT COUNT(*) as c FROM MaintenanceRequests WHERE status != 'Verified' ${pAnd}`).get(...pArgs)).c;
+        const pendingHousekeeping = (await db.prepare(`SELECT COUNT(*) as c FROM HousekeepingTasks WHERE status != 'Room Ready' ${pAnd}`).get(...pArgs)).c;
+        const unresolvedAlerts = (await db.prepare(`SELECT COUNT(*) as c FROM Alerts WHERE status != 'Resolved' ${pAnd}`).get(...pArgs)).c;
+        const shortages = await db.prepare(
           `SELECT r.id as room_id, r.name as room_name, p.name as property_name, i.id as item_id, i.name as item_name,
                   req.required_quantity, COALESCE(s.quantity_available, 0) as available_clean,
                   (req.required_quantity - COALESCE(s.quantity_available, 0)) as shortage
@@ -909,7 +909,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/properties' && req.method === 'GET') {
-        const properties = db
+        const properties = await db
           .prepare(
             `SELECT p.*, u.full_name as manager_name, u.email as manager_email
              FROM Properties p
@@ -919,8 +919,8 @@ const server = http.createServer(async (req, res) => {
           )
           .all(...(assignedVillaId ? [assignedVillaId] : []));
         const rooms = assignedVillaId
-          ? db.prepare('SELECT * FROM Rooms WHERE property_id = ? ORDER BY id').all(assignedVillaId)
-          : db.prepare('SELECT * FROM Rooms ORDER BY id').all();
+          ? await db.prepare('SELECT * FROM Rooms WHERE property_id = ? ORDER BY id').all(assignedVillaId)
+          : await db.prepare('SELECT * FROM Rooms ORDER BY id').all();
         return sendJson(res, 200, { properties, rooms });
       }
 
@@ -931,20 +931,20 @@ const server = http.createServer(async (req, res) => {
         }
         if (denyWrongVilla(property_id)) return;
         const id = `ROOM-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-        db.prepare(
+        await db.prepare(
           `INSERT INTO Rooms (id, property_id, name, room_type, max_occupancy, cleaning_status)
            VALUES (?, ?, ?, ?, ?, ?)`
         ).run(id, property_id, name, room_type, Number(max_occupancy || 2), cleaning_status || 'Room Ready');
-        logAudit(user.id, 'ROOM_CREATE', 'Room', id, `${property_id}: ${name} (${room_type})`);
+        await logAudit(user.id, 'ROOM_CREATE', 'Room', id, `${property_id}: ${name} (${room_type})`);
         return sendJson(res, 201, { ok: true, id });
       }
 
       if (pathname.startsWith('/api/ops/rooms/') && pathname.endsWith('/detail') && req.method === 'GET') {
         const roomId = pathname.split('/')[4];
-        const room = db.prepare('SELECT * FROM Rooms WHERE id = ?').get(roomId);
+        const room = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(roomId);
         if (!room) return sendJson(res, 404, { error: 'Room not found' });
         if (denyWrongVilla(room.property_id)) return;
-        const inventory = db
+        const inventory = await db
           .prepare(
             `SELECT s.*, i.name as item_name, i.sku
              FROM InventoryStock s
@@ -953,31 +953,31 @@ const server = http.createServer(async (req, res) => {
              WHERE loc.room_id = ?`
           )
           .all(roomId);
-        const appliances = db.prepare('SELECT * FROM Assets WHERE room_id = ?').all(roomId);
-        const maintenanceHistory = db.prepare('SELECT * FROM MaintenanceRequests WHERE room_id = ?').all(roomId);
-        const alerts = db.prepare("SELECT * FROM Alerts WHERE room_id = ? AND status != 'Resolved'").all(roomId);
+        const appliances = await db.prepare('SELECT * FROM Assets WHERE room_id = ?').all(roomId);
+        const maintenanceHistory = await db.prepare('SELECT * FROM MaintenanceRequests WHERE room_id = ?').all(roomId);
+        const alerts = await db.prepare("SELECT * FROM Alerts WHERE room_id = ? AND status != 'Resolved'").all(roomId);
         return sendJson(res, 200, { room, inventory, appliances, maintenanceHistory, alerts });
       }
 
       if (pathname.startsWith('/api/ops/rooms/') && req.method === 'PATCH') {
         const roomId = pathname.split('/').pop();
         const { cleaning_status, inventory_status, maintenance_status } = await readBody(req);
-        const existingRoom = db.prepare('SELECT * FROM Rooms WHERE id = ?').get(roomId);
+        const existingRoom = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(roomId);
         if (!existingRoom) return sendJson(res, 404, { error: 'Room not found' });
         if (denyWrongVilla(existingRoom.property_id)) return;
-        db.prepare(
+        await db.prepare(
           `UPDATE Rooms
            SET cleaning_status = COALESCE(?, cleaning_status),
                inventory_status = COALESCE(?, inventory_status),
                maintenance_status = COALESCE(?, maintenance_status)
            WHERE id = ?`
         ).run(cleaning_status ?? null, inventory_status ?? null, maintenance_status ?? null, roomId);
-        logAudit(user.id, 'ROOM_UPDATE', 'Room', roomId, `Updated room ${roomId}`);
+        await logAudit(user.id, 'ROOM_UPDATE', 'Room', roomId, `Updated room ${roomId}`);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === '/api/ops/inventory' && req.method === 'GET') {
-        const stock = db.prepare(
+        const stock = await db.prepare(
           `SELECT s.*, i.sku, i.name as item_name, i.unit, c.name as category_name,
                   loc.name as location_name, loc.location_type, loc.property_id, loc.room_id
            FROM InventoryStock s
@@ -998,60 +998,60 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Invalid transfer parameters' });
         }
         if (assignedVillaId) {
-          const fromLoc = db.prepare('SELECT property_id FROM InventoryLocations WHERE id = ?').get(fromLocationId);
-          const toLoc = db.prepare('SELECT property_id FROM InventoryLocations WHERE id = ?').get(toLocationId);
+          const fromLoc = await db.prepare('SELECT property_id FROM InventoryLocations WHERE id = ?').get(fromLocationId);
+          const toLoc = await db.prepare('SELECT property_id FROM InventoryLocations WHERE id = ?').get(toLocationId);
           if (denyWrongVilla(fromLoc?.property_id || undefined)) return;
           if (denyWrongVilla(toLoc?.property_id || undefined)) return;
         }
 
-        const result = withTransaction(() => {
-          const source = db
+        const result = await withTransaction(async () => {
+          const source = await db
             .prepare('SELECT * FROM InventoryStock WHERE item_id = ? AND location_id = ?')
             .get(itemId, fromLocationId);
           if (!source || source.quantity_available < qty) {
             throw new Error('INSUFFICIENT_STOCK');
           }
 
-          db.prepare(
+          await db.prepare(
             "UPDATE InventoryStock SET quantity_available = quantity_available - ?, updated_at = datetime('now') WHERE id = ?"
           ).run(qty, source.id);
 
-          const dest = db
+          const dest = await db
             .prepare('SELECT * FROM InventoryStock WHERE item_id = ? AND location_id = ?')
             .get(itemId, toLocationId);
           if (dest) {
-            db.prepare(
+            await db.prepare(
               "UPDATE InventoryStock SET quantity_available = quantity_available + ?, updated_at = datetime('now') WHERE id = ?"
             ).run(qty, dest.id);
           } else {
-            db.prepare(
+            await db.prepare(
               'INSERT INTO InventoryStock (id, item_id, location_id, quantity_available, responsible_user_id) VALUES (?, ?, ?, ?, ?)'
             ).run(`STK-${crypto.randomUUID().slice(0, 8)}`, itemId, toLocationId, qty, user.id);
           }
 
           const txId = `TX-${crypto.randomUUID().slice(0, 8)}`;
-          db.prepare(
+          await db.prepare(
             "INSERT INTO StockTransactions (id, item_id, from_location_id, to_location_id, quantity, transaction_type, performed_by, notes) VALUES (?, ?, ?, ?, ?, 'transfer', ?, ?)"
           ).run(txId, itemId, fromLocationId, toLocationId, qty, user.id, `Transferred ${qty} units`);
 
           // Auto-check if room shortage is now resolved
-          const loc = db.prepare('SELECT room_id FROM InventoryLocations WHERE id = ?').get(toLocationId);
+          const loc = await db.prepare('SELECT room_id FROM InventoryLocations WHERE id = ?').get(toLocationId);
           if (loc?.room_id) {
-            const reqRow = db
+            const reqRow = await db
               .prepare('SELECT required_quantity FROM RoomInventoryRequirements WHERE room_id = ? AND item_id = ?')
               .get(loc.room_id, itemId);
-            const updatedDest = db
+            const updatedDest = await db
               .prepare('SELECT quantity_available FROM InventoryStock WHERE item_id = ? AND location_id = ?')
               .get(itemId, toLocationId);
             if (reqRow && updatedDest && updatedDest.quantity_available >= reqRow.required_quantity) {
-              db.prepare(
+              await db.prepare(
                 "UPDATE Alerts SET status = 'Resolved' WHERE dedupe_key = ?"
               ).run(`shortage:${loc.room_id}:${itemId}`);
-              db.prepare("UPDATE Rooms SET inventory_status = 'Healthy' WHERE id = ?").run(loc.room_id);
+              await db.prepare("UPDATE Rooms SET inventory_status = 'Healthy' WHERE id = ?").run(loc.room_id);
             }
           }
 
-          logAudit(user.id, 'STOCK_TRANSFER', 'StockTransaction', txId, `${qty} x ${itemId}`);
+          await logAudit(user.id, 'STOCK_TRANSFER', 'StockTransaction', txId, `${qty} x ${itemId}`);
           return { txId };
         });
 
@@ -1066,37 +1066,37 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Invalid movement parameters' });
         }
         if (assignedVillaId) {
-          const loc = db.prepare('SELECT property_id FROM InventoryLocations WHERE id = ?').get(locationId);
+          const loc = await db.prepare('SELECT property_id FROM InventoryLocations WHERE id = ?').get(locationId);
           if (denyWrongVilla(loc?.property_id || undefined)) return;
         }
-        const txId = withTransaction(() => {
-          const stock = db
+        const txId = await withTransaction(async () => {
+          const stock = await db
             .prepare('SELECT * FROM InventoryStock WHERE item_id = ? AND location_id = ?')
             .get(itemId, locationId);
           if (movementType === 'damage' || movementType === 'consume') {
             if (!stock || stock.quantity_available < qty) throw new Error('INSUFFICIENT_STOCK');
             if (movementType === 'damage') {
-              db.prepare(
+              await db.prepare(
                 "UPDATE InventoryStock SET quantity_available = quantity_available - ?, quantity_damaged = quantity_damaged + ?, updated_at = datetime('now') WHERE id = ?"
               ).run(qty, qty, stock.id);
             } else {
-              db.prepare(
+              await db.prepare(
                 "UPDATE InventoryStock SET quantity_available = quantity_available - ?, updated_at = datetime('now') WHERE id = ?"
               ).run(qty, stock.id);
             }
           } else if (movementType === 'restock') {
             if (stock) {
-              db.prepare(
+              await db.prepare(
                 "UPDATE InventoryStock SET quantity_available = quantity_available + ?, updated_at = datetime('now') WHERE id = ?"
               ).run(qty, stock.id);
             } else {
-              db.prepare(
+              await db.prepare(
                 'INSERT INTO InventoryStock (id, item_id, location_id, quantity_available, responsible_user_id) VALUES (?, ?, ?, ?, ?)'
               ).run(`STK-${crypto.randomUUID().slice(0, 8)}`, itemId, locationId, qty, user.id);
             }
           }
           const id = `TX-${crypto.randomUUID().slice(0, 8)}`;
-          db.prepare(
+          await db.prepare(
             'INSERT INTO StockTransactions (id, item_id, from_location_id, to_location_id, quantity, transaction_type, performed_by, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
           ).run(id, itemId, locationId, locationId, qty, movementType, user.id, notes || movementType);
           return id;
@@ -1110,10 +1110,10 @@ const server = http.createServer(async (req, res) => {
         if (!roomId || !itemId || Number(requiredQuantity) < 0) {
           return sendJson(res, 400, { error: 'roomId, itemId, and non-negative requiredQuantity required' });
         }
-        const requirementRoom = db.prepare('SELECT * FROM Rooms WHERE id = ?').get(roomId);
+        const requirementRoom = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(roomId);
         if (!requirementRoom) return sendJson(res, 404, { error: 'Room not found' });
         if (denyWrongVilla(requirementRoom.property_id)) return;
-        db.prepare(
+        await db.prepare(
           `INSERT INTO RoomInventoryRequirements (id, room_id, item_id, required_quantity)
            VALUES (?, ?, ?, ?)
            ON CONFLICT(room_id, item_id) DO UPDATE SET required_quantity = excluded.required_quantity`
@@ -1132,8 +1132,8 @@ const server = http.createServer(async (req, res) => {
           JOIN Guests g ON g.id = r.guest_id
           LEFT JOIN Rooms rm ON rm.id = r.room_id`;
         const reservations = propertyId
-          ? db.prepare(`${query} WHERE r.property_id = ? ORDER BY r.check_in ASC`).all(propertyId)
-          : db.prepare(`${query} ORDER BY r.check_in ASC`).all();
+          ? await db.prepare(`${query} WHERE r.property_id = ? ORDER BY r.check_in ASC`).all(propertyId)
+          : await db.prepare(`${query} ORDER BY r.check_in ASC`).all();
         return sendJson(res, 200, { reservations });
       }
 
@@ -1143,23 +1143,23 @@ const server = http.createServer(async (req, res) => {
         if (!['Pending', 'Confirmed', 'Checked-In', 'Checked-Out', 'Cancelled'].includes(status)) {
           return sendJson(res, 400, { error: 'Invalid reservation status' });
         }
-        const existingReservation = db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
+        const existingReservation = await db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
         if (!existingReservation) return sendJson(res, 404, { error: 'Booking not found' });
         if (denyWrongVilla(existingReservation.property_id)) return;
-        withTransaction(() => {
-          const existing = db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
+        await withTransaction(async () => {
+          const existing = await db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
           if (!existing) throw new Error('NOT_FOUND');
-          db.prepare('UPDATE Reservations SET status = ? WHERE id = ?').run(status, resId);
+          await db.prepare('UPDATE Reservations SET status = ? WHERE id = ?').run(status, resId);
           if (status === 'Checked-Out' && existing.status !== 'Checked-Out') {
-            createCheckoutTurnoverTask(existing.property_id, existing.check_out, existing.check_out_time);
+            await createCheckoutTurnoverTask(existing.property_id, existing.check_out, existing.check_out_time);
           }
-          logAudit(user.id, 'RESERVATION_STATUS_OPS', 'Reservation', resId, `Ops status -> ${status}`);
+          await logAudit(user.id, 'RESERVATION_STATUS_OPS', 'Reservation', resId, `Ops status -> ${status}`);
         });
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === '/api/ops/guests' && req.method === 'GET') {
-        const guests = db
+        const guests = await db
           .prepare(
             `SELECT g.id, g.full_name, g.email, g.phone, g.preferences, g.created_at,
                     COUNT(r.id) AS booking_count,
@@ -1176,7 +1176,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/staff' && req.method === 'GET') {
-        const rows = db
+        const rows = await db
           .prepare(
             `SELECT u.id, u.email, u.full_name, u.department, u.mobile, u.is_active, u.villa_id, p.name AS villa_name, u.created_at,
                     GROUP_CONCAT(r.id) AS role_ids, GROUP_CONCAT(r.name) AS role_names, GROUP_CONCAT(r.scope) AS role_scopes
@@ -1202,7 +1202,7 @@ const server = http.createServer(async (req, res) => {
         const requestedPropertyId = url.searchParams.get('property_id')?.trim() || '';
         if (denyWrongVilla(requestedPropertyId || undefined)) return;
         const propertyId = assignedVillaId || requestedPropertyId;
-        const alerts = db
+        const alerts = await db
           .prepare(
             `SELECT a.*, p.name as property_name, r.name as room_name, u.full_name as assigned_name
              FROM Alerts a
@@ -1219,16 +1219,16 @@ const server = http.createServer(async (req, res) => {
       if (pathname.startsWith('/api/ops/alerts/') && req.method === 'PATCH') {
         const alertId = pathname.split('/').pop();
         const { status } = await readBody(req);
-        const existingAlert = db.prepare('SELECT * FROM Alerts WHERE id = ?').get(alertId);
+        const existingAlert = await db.prepare('SELECT * FROM Alerts WHERE id = ?').get(alertId);
         if (!existingAlert) return sendJson(res, 404, { error: 'Alert not found' });
         if (denyWrongVilla(existingAlert.property_id)) return;
-        db.prepare("UPDATE Alerts SET status = ?, created_at = datetime('now') WHERE id = ?").run(status, alertId);
-        logAudit(user.id, 'ALERT_UPDATE', 'Alert', alertId, `Status -> ${status}`);
+        await db.prepare("UPDATE Alerts SET status = ?, created_at = datetime('now') WHERE id = ?").run(status, alertId);
+        await logAudit(user.id, 'ALERT_UPDATE', 'Alert', alertId, `Status -> ${status}`);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === '/api/ops/assets' && req.method === 'GET') {
-        const assets = db
+        const assets = await db
           .prepare(
             `SELECT a.*, p.name as property_name, r.name as room_name
              FROM Assets a
@@ -1245,7 +1245,7 @@ const server = http.createServer(async (req, res) => {
         if (!property_id || !name) return sendJson(res, 400, { error: 'property_id and name required' });
         if (denyWrongVilla(property_id)) return;
         const id = `AST-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-        db.prepare(
+        await db.prepare(
           `INSERT INTO Assets (id, property_id, room_id, name, brand, model, serial_number, status, last_inspection)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, date('now'))`
         ).run(id, property_id, room_id ?? null, name, brand ?? null, model ?? null, serial_number ?? null, status || 'WORKING');
@@ -1255,22 +1255,22 @@ const server = http.createServer(async (req, res) => {
       if (pathname.startsWith('/api/ops/assets/') && req.method === 'PATCH') {
         const assetId = pathname.split('/').pop();
         const { status } = await readBody(req);
-        const existingAsset = db.prepare('SELECT * FROM Assets WHERE id = ?').get(assetId);
+        const existingAsset = await db.prepare('SELECT * FROM Assets WHERE id = ?').get(assetId);
         if (!existingAsset) return sendJson(res, 404, { error: 'Asset not found' });
         if (denyWrongVilla(existingAsset.property_id)) return;
-        withTransaction(() => {
-          db.prepare('UPDATE Assets SET status = ? WHERE id = ?').run(status, assetId);
+        await withTransaction(async () => {
+          await db.prepare('UPDATE Assets SET status = ? WHERE id = ?').run(status, assetId);
           if (['NOT WORKING', 'UNDER MAINTENANCE', 'MINOR FAULT', 'REPLACEMENT REQUIRED'].includes(status)) {
-            const asset = db.prepare('SELECT * FROM Assets WHERE id = ?').get(assetId);
+            const asset = await db.prepare('SELECT * FROM Assets WHERE id = ?').get(assetId);
             if (asset) {
               const dedupe = `asset:${asset.id}`;
-              db.prepare(
+              await db.prepare(
                 `INSERT OR IGNORE INTO Alerts (id, property_id, room_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
                  VALUES (?, ?, ?, 'Appliance Fault', ?, ?, ?, 'CRITICAL', 'usr-tech', 'Open', date('now'))`
               ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, asset.property_id, asset.room_id, dedupe, `${asset.name} is ${status}`, status);
 
               const faultTitle = `${asset.name} — ${status}`;
-              const existingFault = db
+              const existingFault = await db
                 .prepare(
                   "SELECT id FROM MaintenanceRequests WHERE asset_id = ? AND status NOT IN ('Completed', 'Verified') LIMIT 1"
                 )
@@ -1278,9 +1278,9 @@ const server = http.createServer(async (req, res) => {
               if (existingFault) {
                 // Same fault already being tracked — refresh it to the latest status
                 // instead of adding another identical request every time status is saved.
-                db.prepare('UPDATE MaintenanceRequests SET title = ? WHERE id = ?').run(faultTitle, existingFault.id);
+                await db.prepare('UPDATE MaintenanceRequests SET title = ? WHERE id = ?').run(faultTitle, existingFault.id);
               } else {
-                db.prepare(
+                await db.prepare(
                   `INSERT INTO MaintenanceRequests (id, property_id, room_id, asset_id, category, title, priority, status, assigned_to)
                    VALUES (?, ?, ?, ?, 'Appliances', ?, 'CRITICAL', 'Assigned', 'usr-tech')`
                 ).run(`MNT-${crypto.randomUUID().slice(0, 6)}`, asset.property_id, asset.room_id, asset.id, faultTitle);
@@ -1292,11 +1292,11 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/housekeeping' && req.method === 'GET') {
-        activateDueHousekeepingTasks();
+        await activateDueHousekeepingTasks();
         const requestedPropertyId = url.searchParams.get('property_id')?.trim() || '';
         if (denyWrongVilla(requestedPropertyId || undefined)) return;
         const propertyId = assignedVillaId || requestedPropertyId;
-        const tasks = db
+        const tasks = await db
           .prepare(
             `SELECT h.*, p.name as property_name, r.name as room_name, u.full_name as assignee_name
              FROM HousekeepingTasks h
@@ -1312,7 +1312,7 @@ const server = http.createServer(async (req, res) => {
       if (pathname.startsWith('/api/ops/housekeeping/') && req.method === 'PATCH') {
         const id = pathname.split('/').pop();
         const { status, checklist_completed, inspection_status, inspection_notes } = await readBody(req);
-        const existing = db.prepare('SELECT * FROM HousekeepingTasks WHERE id = ?').get(id);
+        const existing = await db.prepare('SELECT * FROM HousekeepingTasks WHERE id = ?').get(id);
         if (!existing) return sendJson(res, 404, { error: 'Housekeeping task not found' });
         if (denyWrongVilla(existing.property_id)) return;
         if (
@@ -1327,8 +1327,8 @@ const server = http.createServer(async (req, res) => {
         if (status === 'Room Ready' && !nextChecklist) {
           return sendJson(res, 400, { error: 'Mandatory checklist must be completed before marking Room Ready' });
         }
-        withTransaction(() => {
-          db.prepare(
+        await withTransaction(async () => {
+          await db.prepare(
             `UPDATE HousekeepingTasks
              SET status = COALESCE(?, status), checklist_completed = ?,
                  inspection_status = COALESCE(?, inspection_status), inspection_notes = COALESCE(?, inspection_notes)
@@ -1341,7 +1341,7 @@ const server = http.createServer(async (req, res) => {
             id
           );
           if (status) {
-            db.prepare('UPDATE Rooms SET cleaning_status = ? WHERE id = ?').run(status, existing.room_id);
+            await db.prepare('UPDATE Rooms SET cleaning_status = ? WHERE id = ?').run(status, existing.room_id);
           }
         });
         return sendJson(res, 200, { ok: true });
@@ -1351,7 +1351,7 @@ const server = http.createServer(async (req, res) => {
         const requestedPropertyId = url.searchParams.get('property_id')?.trim() || '';
         if (denyWrongVilla(requestedPropertyId || undefined)) return;
         const propertyId = assignedVillaId || requestedPropertyId;
-        const records = db
+        const records = await db
           .prepare(
             `SELECT l.*, p.name as property_name, i.name as item_name
              FROM LaundryRecords l
@@ -1371,13 +1371,13 @@ const server = http.createServer(async (req, res) => {
         if (denyWrongVilla(property_id)) return;
         const id = `LND-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
         const stg = stage || 'Dirty';
-        withTransaction(() => {
-          db.prepare(
+        await withTransaction(async () => {
+          await db.prepare(
             'INSERT INTO LaundryRecords (id, property_id, item_id, quantity, stage) VALUES (?, ?, ?, ?, ?)'
           ).run(id, property_id, item_id, Number(quantity), stg);
 
           if (stg === 'Damaged' || stg === 'Missing') {
-            db.prepare(
+            await db.prepare(
               `INSERT OR IGNORE INTO Alerts (id, property_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
                VALUES (?, ?, 'Laundry & Linen', ?, ?, ?, 'HIGH', 'usr-hk', 'Open', date('now'))`
             ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, property_id, `laundry:${id}`, `${quantity} linen units marked ${stg}`, `${stg}: ${quantity}`);
@@ -1389,34 +1389,34 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/ops/laundry/summary' && req.method === 'GET') {
         const laundryScopeWhere = assignedVillaId ? 'property_id = ? AND ' : '';
         const laundryScopeArgs = assignedVillaId ? [assignedVillaId] : [];
-        const cleanUsable = db
+        const cleanUsable = Number((await db
           .prepare(
             `SELECT COALESCE(SUM(s.quantity_available), 0) as total
              FROM InventoryStock s
              JOIN InventoryLocations loc ON loc.id = s.location_id
              WHERE loc.location_type IN ('warehouse', 'property_storage', 'room') ${assignedVillaId ? 'AND loc.property_id = ?' : ''}`
           )
-          .get(...laundryScopeArgs).total;
-        const dirty = db.prepare(`SELECT COALESCE(SUM(quantity), 0) as total FROM LaundryRecords WHERE ${laundryScopeWhere}stage = 'Dirty'`).get(...laundryScopeArgs).total;
-        const processing = db.prepare(`SELECT COALESCE(SUM(quantity), 0) as total FROM LaundryRecords WHERE ${laundryScopeWhere}stage IN ('Washing', 'Drying', 'Ironing')`).get(...laundryScopeArgs).total;
-        const ready = db.prepare(`SELECT COALESCE(SUM(quantity), 0) as total FROM LaundryRecords WHERE ${laundryScopeWhere}stage = 'Ready'`).get(...laundryScopeArgs).total;
-        const damaged = db.prepare(`SELECT COALESCE(SUM(quantity), 0) as total FROM LaundryRecords WHERE ${laundryScopeWhere}stage = 'Damaged'`).get(...laundryScopeArgs).total;
-        const missing = db.prepare(`SELECT COALESCE(SUM(quantity), 0) as total FROM LaundryRecords WHERE ${laundryScopeWhere}stage = 'Missing'`).get(...laundryScopeArgs).total;
+          .get(...laundryScopeArgs)).total || 0);
+        const dirty = Number((await db.prepare(`SELECT COALESCE(SUM(quantity), 0) as total FROM LaundryRecords WHERE ${laundryScopeWhere}stage = 'Dirty'`).get(...laundryScopeArgs)).total || 0);
+        const processing = Number((await db.prepare(`SELECT COALESCE(SUM(quantity), 0) as total FROM LaundryRecords WHERE ${laundryScopeWhere}stage IN ('Washing', 'Drying', 'Ironing')`).get(...laundryScopeArgs)).total || 0);
+        const ready = Number((await db.prepare(`SELECT COALESCE(SUM(quantity), 0) as total FROM LaundryRecords WHERE ${laundryScopeWhere}stage = 'Ready'`).get(...laundryScopeArgs)).total || 0);
+        const damaged = Number((await db.prepare(`SELECT COALESCE(SUM(quantity), 0) as total FROM LaundryRecords WHERE ${laundryScopeWhere}stage = 'Damaged'`).get(...laundryScopeArgs)).total || 0);
+        const missing = Number((await db.prepare(`SELECT COALESCE(SUM(quantity), 0) as total FROM LaundryRecords WHERE ${laundryScopeWhere}stage = 'Missing'`).get(...laundryScopeArgs)).total || 0);
         return sendJson(res, 200, { cleanUsable, dirty, processing, ready, damaged, missing });
       }
 
       if (pathname.startsWith('/api/ops/laundry/') && req.method === 'PATCH') {
         const id = pathname.split('/').pop();
         const { stage } = await readBody(req);
-        const existingLaundry = db.prepare('SELECT * FROM LaundryRecords WHERE id = ?').get(id);
+        const existingLaundry = await db.prepare('SELECT * FROM LaundryRecords WHERE id = ?').get(id);
         if (!existingLaundry) return sendJson(res, 404, { error: 'Laundry record not found' });
         if (denyWrongVilla(existingLaundry.property_id)) return;
-        db.prepare("UPDATE LaundryRecords SET stage = ?, updated_at = datetime('now') WHERE id = ?").run(stage, id);
+        await db.prepare("UPDATE LaundryRecords SET stage = ?, updated_at = datetime('now') WHERE id = ?").run(stage, id);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === '/api/ops/maintenance' && req.method === 'GET') {
-        const requests = db
+        const requests = await db
           .prepare(
             `SELECT m.*, p.name as property_name, r.name as room_name, u.full_name as assignee_name
              FROM MaintenanceRequests m
@@ -1451,7 +1451,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Invalid priority' });
         }
         const id = `MNT-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-        db.prepare(
+        await db.prepare(
           `INSERT INTO MaintenanceRequests (id, property_id, room_id, category, title, description, priority, status, assigned_to, estimated_cost_gbp, due_date)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?, ?)`
         ).run(
@@ -1466,22 +1466,22 @@ const server = http.createServer(async (req, res) => {
           Number(estimated_cost_gbp || 0),
           due_date || null
         );
-        logAudit(user.id, 'MAINTENANCE_CREATE', 'MaintenanceRequest', id, String(title).trim());
+        await logAudit(user.id, 'MAINTENANCE_CREATE', 'MaintenanceRequest', id, String(title).trim());
         return sendJson(res, 201, { ok: true, id });
       }
 
       if (pathname.startsWith('/api/ops/maintenance/') && req.method === 'PATCH') {
         const id = pathname.split('/').pop();
         const { status } = await readBody(req);
-        const existingMaintenance = db.prepare('SELECT * FROM MaintenanceRequests WHERE id = ?').get(id);
+        const existingMaintenance = await db.prepare('SELECT * FROM MaintenanceRequests WHERE id = ?').get(id);
         if (!existingMaintenance) return sendJson(res, 404, { error: 'Maintenance request not found' });
         if (denyWrongVilla(existingMaintenance.property_id)) return;
-        db.prepare('UPDATE MaintenanceRequests SET status = ? WHERE id = ?').run(status, id);
+        await db.prepare('UPDATE MaintenanceRequests SET status = ? WHERE id = ?').run(status, id);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === '/api/ops/tasks' && req.method === 'GET') {
-        const tasks = db
+        const tasks = await db
           .prepare(
             `SELECT t.*, p.name as property_name, r.name as room_name, u.full_name as assignee_name
              FROM Tasks t
@@ -1500,18 +1500,18 @@ const server = http.createServer(async (req, res) => {
         if (!property_id || !description) return sendJson(res, 400, { error: 'property_id and description required' });
         if (denyWrongVilla(property_id)) return;
         const id = `TSK-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-        db.prepare(
+        await db.prepare(
           "INSERT INTO Tasks (id, property_id, room_id, category, description, priority, assigned_to, status, due_date) VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending', ?)"
         ).run(id, property_id, room_id ?? null, category || 'Operations', description, priority || 'URGENT', assigned_to || 'usr-inv', due_date ?? null);
-        logAudit(user.id, 'TASK_CREATE', 'Task', id, description);
+        await logAudit(user.id, 'TASK_CREATE', 'Task', id, description);
         return sendJson(res, 201, { ok: true, id });
       }
 
       if (pathname === '/api/ops/tasks/escalate' && req.method === 'POST') {
-        const overdue = db.prepare(`SELECT * FROM Tasks WHERE status = 'Pending' AND priority IN ('CRITICAL', 'URGENT') ${assignedVillaId ? 'AND property_id = ?' : ''}`).all(...(assignedVillaId ? [assignedVillaId] : []));
+        const overdue = await db.prepare(`SELECT * FROM Tasks WHERE status = 'Pending' AND priority IN ('CRITICAL', 'URGENT') ${assignedVillaId ? 'AND property_id = ?' : ''}`).all(...(assignedVillaId ? [assignedVillaId] : []));
         for (const t of overdue) {
-          db.prepare("UPDATE Tasks SET status = 'Overdue', assigned_to = 'usr-ops' WHERE id = ?").run(t.id);
-          logAudit(user.id, 'TASK_ESCALATED', 'Task', t.id, `Escalated to Operations Manager`);
+          await db.prepare("UPDATE Tasks SET status = 'Overdue', assigned_to = 'usr-ops' WHERE id = ?").run(t.id);
+          await logAudit(user.id, 'TASK_ESCALATED', 'Task', t.id, `Escalated to Operations Manager`);
         }
         return sendJson(res, 200, { escalated: overdue.length });
       }
@@ -1519,10 +1519,10 @@ const server = http.createServer(async (req, res) => {
       if (pathname.startsWith('/api/ops/tasks/') && req.method === 'PATCH') {
         const id = pathname.split('/').pop();
         const { status } = await readBody(req);
-        const existingTask = db.prepare('SELECT * FROM Tasks WHERE id = ?').get(id);
+        const existingTask = await db.prepare('SELECT * FROM Tasks WHERE id = ?').get(id);
         if (!existingTask) return sendJson(res, 404, { error: 'Task not found' });
         if (denyWrongVilla(existingTask.property_id)) return;
-        db.prepare('UPDATE Tasks SET status = ? WHERE id = ?').run(status, id);
+        await db.prepare('UPDATE Tasks SET status = ? WHERE id = ?').run(status, id);
         return sendJson(res, 200, { ok: true });
       }
 
@@ -1534,32 +1534,32 @@ const server = http.createServer(async (req, res) => {
         }
         if (denyWrongVilla(property_id)) return;
         const id = `FAC-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-        withTransaction(() => {
+        await withTransaction(async () => {
           if (result === 'FAIL') {
             const prio = severity === 'CRITICAL' ? 'CRITICAL' : 'HIGH';
-            db.prepare(
+            await db.prepare(
               `INSERT OR IGNORE INTO Alerts (id, property_id, room_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'usr-tech', 'Open', date('now'))`
             ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, property_id, room_id ?? null, category, `facility:${id}`, `${category}: ${item_name} FAILED (${notes || 'Inspection failed'})`, 'FAIL', prio);
 
             const faultTitle = `${item_name} — Inspection Failure`;
-            const existingFault = db
+            const existingFault = await db
               .prepare(
                 "SELECT id FROM MaintenanceRequests WHERE title = ? AND property_id = ? AND status NOT IN ('Completed', 'Verified') LIMIT 1"
               )
               .get(faultTitle, property_id);
             if (!existingFault) {
-              db.prepare(
+              await db.prepare(
                 `INSERT INTO MaintenanceRequests (id, property_id, room_id, category, title, priority, status, assigned_to)
                  VALUES (?, ?, ?, ?, ?, ?, 'Assigned', 'usr-tech')`
               ).run(`MNT-${crypto.randomUUID().slice(0, 6)}`, property_id, room_id ?? null, category, faultTitle, prio);
             }
 
             if (prio === 'CRITICAL' && room_id) {
-              db.prepare("UPDATE Rooms SET maintenance_status = 'Out of Service' WHERE id = ?").run(room_id);
+              await db.prepare("UPDATE Rooms SET maintenance_status = 'Out of Service' WHERE id = ?").run(room_id);
             }
           }
-          logAudit(user.id, 'FACILITY_INSPECT', 'Facility', id, `${category} / ${item_name}: ${result}`);
+          await logAudit(user.id, 'FACILITY_INSPECT', 'Facility', id, `${category} / ${item_name}: ${result}`);
         });
         return sendJson(res, 201, { ok: true, id });
       }
@@ -1572,19 +1572,19 @@ const server = http.createServer(async (req, res) => {
         }
         if (denyWrongVilla(property_id)) return;
         const id = `INSP-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-        db.prepare(
+        await db.prepare(
           'INSERT INTO TurnoverInspections (id, reservation_id, property_id, stage, items_json, inspector_id) VALUES (?, ?, ?, ?, ?, ?)'
         ).run(id, reservation_id, property_id, stage, JSON.stringify(items), user.id);
-        logAudit(user.id, 'INSPECTION_RECORD', 'TurnoverInspection', id, `${stage} for ${reservation_id}`);
+        await logAudit(user.id, 'INSPECTION_RECORD', 'TurnoverInspection', id, `${stage} for ${reservation_id}`);
         return sendJson(res, 201, { ok: true, id });
       }
 
       if (pathname.startsWith('/api/ops/inspections/compare/') && req.method === 'GET') {
         const reservationId = pathname.split('/').pop();
-        const pre = db
+        const pre = await db
           .prepare("SELECT * FROM TurnoverInspections WHERE reservation_id = ? AND stage = 'pre_arrival' ORDER BY created_at DESC LIMIT 1")
           .get(reservationId);
-        const post = db
+        const post = await db
           .prepare("SELECT * FROM TurnoverInspections WHERE reservation_id = ? AND stage = 'post_departure' ORDER BY created_at DESC LIMIT 1")
           .get(reservationId);
         if (pre && denyWrongVilla(pre.property_id)) return;
@@ -1614,12 +1614,12 @@ const server = http.createServer(async (req, res) => {
         if (assignedVillaId && property_id !== assignedVillaId) {
           return sendJson(res, 403, { error: 'This villa is not assigned to your account.' });
         }
-        const criticalAlerts = db
+        const criticalAlerts = (await db
           .prepare("SELECT COUNT(*) as c FROM Alerts WHERE property_id = ? AND priority = 'CRITICAL' AND status != 'Resolved'")
-          .get(property_id).c;
-        const outOfService = db
+          .get(property_id)).c;
+        const outOfService = (await db
           .prepare("SELECT COUNT(*) as c FROM Rooms WHERE property_id = ? AND maintenance_status = 'Out of Service'")
-          .get(property_id).c;
+          .get(property_id)).c;
         if (criticalAlerts > 0 || outOfService > 0) {
           return sendJson(res, 409, {
             ready: false,
@@ -1631,12 +1631,12 @@ const server = http.createServer(async (req, res) => {
 
       // Phase 10: Suppliers, Purchase Orders & Overdue Maintenance
       if (pathname === '/api/ops/suppliers' && req.method === 'GET') {
-        const suppliers = db.prepare('SELECT * FROM Suppliers ORDER BY name').all();
+        const suppliers = await db.prepare('SELECT * FROM Suppliers ORDER BY name').all();
         return sendJson(res, 200, { suppliers });
       }
 
       if (pathname === '/api/ops/purchase-orders' && req.method === 'GET') {
-        const purchaseOrders = db
+        const purchaseOrders = await db
           .prepare(
             `SELECT po.*, s.name AS supplier_name, i.name AS item_name, i.unit AS item_unit
              FROM PurchaseOrders po
@@ -1652,7 +1652,7 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/ops/suppliers' && req.method === 'POST') {
         const { name, contact_email, category, lead_time_days } = await readBody(req);
         const id = `SUP-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-        db.prepare('INSERT INTO Suppliers (id, name, contact_email, category, lead_time_days) VALUES (?, ?, ?, ?, ?)').run(
+        await db.prepare('INSERT INTO Suppliers (id, name, contact_email, category, lead_time_days) VALUES (?, ?, ?, ?, ?)').run(
           id, name, contact_email ?? null, category || 'General', Number(lead_time_days || 3)
         );
         return sendJson(res, 201, { ok: true, id });
@@ -1662,7 +1662,7 @@ const server = http.createServer(async (req, res) => {
         const { supplier_id, item_id, property_id, quantity, total_cost_gbp, expected_date } = await readBody(req);
         if (denyWrongVilla(property_id || undefined)) return;
         const id = `PO-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-        db.prepare(
+        await db.prepare(
           "INSERT INTO PurchaseOrders (id, supplier_id, item_id, property_id, quantity, total_cost_gbp, status, expected_date) VALUES (?, ?, ?, ?, ?, ?, 'Ordered', ?)"
         ).run(id, supplier_id, item_id, assignedVillaId || property_id || null, Number(quantity), Number(total_cost_gbp || 0), expected_date ?? null);
         return sendJson(res, 201, { ok: true, id });
@@ -1671,22 +1671,22 @@ const server = http.createServer(async (req, res) => {
       if (pathname.startsWith('/api/ops/purchase-orders/') && req.method === 'PATCH') {
         const poId = pathname.split('/').pop();
         const { status } = await readBody(req);
-        const existingPo = db.prepare('SELECT * FROM PurchaseOrders WHERE id = ?').get(poId);
+        const existingPo = await db.prepare('SELECT * FROM PurchaseOrders WHERE id = ?').get(poId);
         if (!existingPo) return sendJson(res, 404, { error: 'Purchase order not found' });
         if (denyWrongVilla(existingPo.property_id || undefined)) return;
-        withTransaction(() => {
-          const po = db.prepare('SELECT * FROM PurchaseOrders WHERE id = ?').get(poId);
+        await withTransaction(async () => {
+          const po = await db.prepare('SELECT * FROM PurchaseOrders WHERE id = ?').get(poId);
           if (!po) throw new Error('NOT_FOUND');
-          db.prepare('UPDATE PurchaseOrders SET status = ? WHERE id = ?').run(status, poId);
+          await db.prepare('UPDATE PurchaseOrders SET status = ? WHERE id = ?').run(status, poId);
           if (status === 'Delayed') {
-            const item = db.prepare('SELECT name FROM InventoryItems WHERE id = ?').get(po.item_id);
+            const item = await db.prepare('SELECT name FROM InventoryItems WHERE id = ?').get(po.item_id);
             const itemLabel = item ? `${item.name} × ${po.quantity}` : `${po.quantity} units`;
-            db.prepare(
+            await db.prepare(
               `INSERT OR IGNORE INTO Alerts (id, property_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
                VALUES (?, 'VILLA-01', 'Procurement', ?, ?, 'Delayed Delivery', 'HIGH', 'usr-inv', 'Open', date('now'))`
             ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, `po-delay:${poId}`, `Purchase Order ${poId} (${itemLabel}) delivery delayed`);
           } else if (status === 'Delivered') {
-            db.prepare(
+            await db.prepare(
               "UPDATE InventoryStock SET quantity_available = quantity_available + ?, updated_at = datetime('now') WHERE item_id = ? AND location_id = 'LOC-WAREHOUSE'"
             ).run(po.quantity, po.item_id);
           }
@@ -1695,11 +1695,11 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/maintenance/check-overdue' && req.method === 'POST') {
-        const overdue = db
+        const overdue = await db
           .prepare(`SELECT * FROM MaintenanceRequests WHERE status != 'Verified' AND due_date IS NOT NULL AND due_date < date('now') ${assignedVillaId ? 'AND property_id = ?' : ''}`)
           .all(...(assignedVillaId ? [assignedVillaId] : []));
         for (const m of overdue) {
-          db.prepare(
+          await db.prepare(
             `INSERT OR IGNORE INTO Alerts (id, property_id, room_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
              VALUES (?, ?, ?, 'Overdue Maintenance', ?, ?, 'Overdue', 'URGENT', 'usr-tech', 'Open', date('now'))`
           ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, m.property_id, m.room_id, `overdue-mnt:${m.id}`, `Overdue maintenance: ${m.title}`);
@@ -1708,7 +1708,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/conversations' && req.method === 'GET') {
-        const conversations = db
+        const conversations = await db
           .prepare(
             `SELECT c.*, p.name AS property_name,
                     (SELECT COUNT(*) FROM Messages m WHERE m.conversation_id = c.id) AS message_count,
@@ -1724,10 +1724,10 @@ const server = http.createServer(async (req, res) => {
 
       if (pathname.startsWith('/api/ops/conversations/') && pathname.endsWith('/messages') && req.method === 'GET') {
         const conversationId = pathname.split('/')[4];
-        const conversation = db.prepare('SELECT * FROM Conversations WHERE id = ?').get(conversationId);
+        const conversation = await db.prepare('SELECT * FROM Conversations WHERE id = ?').get(conversationId);
         if (!conversation) return sendJson(res, 404, { error: 'Conversation not found' });
         if (denyWrongVilla(conversation.property_id || undefined)) return;
-        const messages = db
+        const messages = await db
           .prepare(
             `SELECT m.*, u.full_name as sender_name, u.department
              FROM Messages m
@@ -1743,11 +1743,11 @@ const server = http.createServer(async (req, res) => {
         const conversationId = pathname.split('/')[4];
         const { body } = await readBody(req);
         if (!body || !String(body).trim()) return sendJson(res, 400, { error: 'Message body required' });
-        const conversation = db.prepare('SELECT * FROM Conversations WHERE id = ?').get(conversationId);
+        const conversation = await db.prepare('SELECT * FROM Conversations WHERE id = ?').get(conversationId);
         if (!conversation) return sendJson(res, 404, { error: 'Conversation not found' });
         if (denyWrongVilla(conversation.property_id || undefined)) return;
         const id = `MSG-${crypto.randomUUID().slice(0, 8)}`;
-        db.prepare('INSERT INTO Messages (id, conversation_id, sender_id, body) VALUES (?, ?, ?, ?)').run(
+        await db.prepare('INSERT INTO Messages (id, conversation_id, sender_id, body) VALUES (?, ?, ?, ?)').run(
           id,
           conversationId,
           user.id,
@@ -1757,7 +1757,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/finance' && req.method === 'GET') {
-        const bookings = db
+        const bookings = await db
           .prepare(
             `SELECT r.id, r.property_id, p.name AS property_name, g.full_name AS guest_name, g.email AS guest_email,
                     r.check_in, r.check_out, r.guests_count, r.total_gbp, r.paid_gbp, r.source, r.status, r.created_at
@@ -1800,7 +1800,7 @@ const server = http.createServer(async (req, res) => {
           bySourceMap.set(b.source, entry);
         }
         const membershipPayments = isSuperAccount
-          ? db
+          ? await db
               .prepare(
                 `SELECT mp.id, mp.membership_id, m.id AS reference, m.tier AS tier_id, mp.guest_email,
                         u.full_name AS guest_name, mp.amount_gbp, mp.card_brand, mp.card_last4,
@@ -1818,7 +1818,7 @@ const server = http.createServer(async (req, res) => {
             .filter((p) => p.payment_status === 'Paid')
             .reduce((s, p) => s + Number(p.amount_gbp || 0), 0),
           activeMembers: isSuperAccount
-            ? db.prepare("SELECT COUNT(*) AS c FROM Memberships WHERE status = 'Active'").get().c
+            ? (await db.prepare("SELECT COUNT(*) AS c FROM Memberships WHERE status = 'Active'").get()).c
             : 0,
           paymentsCount: membershipPayments.length,
         };
@@ -1839,20 +1839,20 @@ const server = http.createServer(async (req, res) => {
         if (!Number.isFinite(amount) || amount < 0) {
           return sendJson(res, 400, { error: 'Paid amount must be 0 or more' });
         }
-        const existing = db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
+        const existing = await db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
         if (!existing) return sendJson(res, 404, { error: 'Booking not found' });
         if (denyWrongVilla(existing.property_id)) return;
-        db.prepare('UPDATE Reservations SET paid_gbp = ? WHERE id = ?').run(amount, resId);
-        logAudit(user.id, 'PAYMENT_RECORD', 'Reservation', resId, `Paid GBP ${amount} recorded`);
+        await db.prepare('UPDATE Reservations SET paid_gbp = ? WHERE id = ?').run(amount, resId);
+        await logAudit(user.id, 'PAYMENT_RECORD', 'Reservation', resId, `Paid GBP ${amount} recorded`);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname.startsWith('/api/ops/reservations/') && pathname.endsWith('/audit') && req.method === 'GET') {
         const resId = pathname.split('/')[4];
-        const reservation = db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
+        const reservation = await db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
         if (!reservation) return sendJson(res, 404, { error: 'Booking not found' });
         if (denyWrongVilla(reservation.property_id)) return;
-        const audits = db
+        const audits = await db
           .prepare(
             `SELECT a.*, u.full_name AS user_name
              FROM AuditLogs a
@@ -1872,7 +1872,7 @@ const server = http.createServer(async (req, res) => {
         let csv = null;
         let filename = `aureva-${kind}-report.csv`;
         if (kind === 'bookings') {
-          const rows = db
+          const rawRows = await db
             .prepare(
               `SELECT r.id, p.name AS property_name, g.full_name AS guest_name, g.email AS guest_email,
                       r.check_in, r.check_out, r.guests_count, r.total_gbp, r.paid_gbp, r.source, r.status
@@ -1880,11 +1880,11 @@ const server = http.createServer(async (req, res) => {
                ${assignedVillaId ? 'WHERE r.property_id = ?' : ''}
                ORDER BY r.check_in DESC`
             )
-            .all(...(assignedVillaId ? [assignedVillaId] : []))
-            .map((r) => [r.id, r.property_name, r.guest_name, r.guest_email, r.check_in, r.check_out, r.guests_count, r.total_gbp, r.paid_gbp, r.source, r.status]);
+            .all(...(assignedVillaId ? [assignedVillaId] : []));
+          const rows = rawRows.map((r) => [r.id, r.property_name, r.guest_name, r.guest_email, r.check_in, r.check_out, r.guests_count, r.total_gbp, r.paid_gbp, r.source, r.status]);
           csv = toCsv(['ID', 'Property', 'Guest', 'Guest Email', 'Check-In', 'Check-Out', 'Guests', 'Total GBP', 'Paid GBP', 'Source', 'Status'], rows);
         } else if (kind === 'maintenance') {
-          const rows = db
+          const rawRows = await db
             .prepare(
               `SELECT m.id, p.name AS property_name, r.name AS room_name, m.title, m.category, m.priority, m.status, u.full_name AS assignee_name, m.estimated_cost_gbp, m.due_date, m.created_at
                FROM MaintenanceRequests m JOIN Properties p ON p.id = m.property_id
@@ -1892,11 +1892,11 @@ const server = http.createServer(async (req, res) => {
                ${assignedVillaId ? 'WHERE m.property_id = ?' : ''}
                ORDER BY m.created_at DESC`
             )
-            .all(...(assignedVillaId ? [assignedVillaId] : []))
-            .map((m) => [m.id, m.property_name, m.room_name || '', m.title, m.category, m.priority, m.status, m.assignee_name || '', m.estimated_cost_gbp, m.due_date || '', m.created_at]);
+            .all(...(assignedVillaId ? [assignedVillaId] : []));
+          const rows = rawRows.map((m) => [m.id, m.property_name, m.room_name || '', m.title, m.category, m.priority, m.status, m.assignee_name || '', m.estimated_cost_gbp, m.due_date || '', m.created_at]);
           csv = toCsv(['ID', 'Property', 'Room', 'Title', 'Category', 'Priority', 'Status', 'Assignee', 'Est Cost GBP', 'Due Date', 'Created'], rows);
         } else if (kind === 'housekeeping') {
-          const rows = db
+          const rawRows = await db
             .prepare(
               `SELECT h.id, p.name AS property_name, r.name AS room_name, h.task_type, h.status, u.full_name AS assignee_name, h.checklist_completed, h.due_date
                FROM HousekeepingTasks h JOIN Properties p ON p.id = h.property_id
@@ -1904,22 +1904,22 @@ const server = http.createServer(async (req, res) => {
                ${assignedVillaId ? 'WHERE h.property_id = ?' : ''}
                ORDER BY h.created_at DESC`
             )
-            .all(...(assignedVillaId ? [assignedVillaId] : []))
-            .map((h) => [h.id, h.property_name, h.room_name, h.task_type, h.status, h.assignee_name || '', h.checklist_completed, h.due_date || '']);
+            .all(...(assignedVillaId ? [assignedVillaId] : []));
+          const rows = rawRows.map((h) => [h.id, h.property_name, h.room_name, h.task_type, h.status, h.assignee_name || '', h.checklist_completed, h.due_date || '']);
           csv = toCsv(['ID', 'Property', 'Room', 'Task Type', 'Status', 'Assignee', 'Checklist Completed', 'Due Date'], rows);
         } else if (kind === 'laundry') {
-          const rows = db
+          const rawRows = await db
             .prepare(
               `SELECT l.id, p.name AS property_name, i.name AS item_name, l.quantity, l.stage, l.updated_at
                FROM LaundryRecords l JOIN Properties p ON p.id = l.property_id JOIN InventoryItems i ON i.id = l.item_id
                ${assignedVillaId ? 'WHERE l.property_id = ?' : ''}
                ORDER BY l.updated_at DESC`
             )
-            .all(...(assignedVillaId ? [assignedVillaId] : []))
-            .map((l) => [l.id, l.property_name, l.item_name, l.quantity, l.stage, l.updated_at]);
+            .all(...(assignedVillaId ? [assignedVillaId] : []));
+          const rows = rawRows.map((l) => [l.id, l.property_name, l.item_name, l.quantity, l.stage, l.updated_at]);
           csv = toCsv(['ID', 'Property', 'Item', 'Quantity', 'Stage', 'Updated'], rows);
         } else if (kind === 'inventory') {
-          const rows = db
+          const rawRows = await db
             .prepare(
               `SELECT i.sku, i.name AS item_name, c.name AS category_name, loc.name AS location_name, loc.location_type,
                       s.quantity_available, s.quantity_dirty, s.quantity_damaged
@@ -1930,8 +1930,8 @@ const server = http.createServer(async (req, res) => {
                ${assignedVillaId ? 'WHERE loc.property_id = ?' : ''}
                ORDER BY i.name, loc.name`
             )
-            .all(...(assignedVillaId ? [assignedVillaId] : []))
-            .map((s) => [s.sku, s.item_name, s.category_name, s.location_name, s.location_type, s.quantity_available, s.quantity_dirty, s.quantity_damaged]);
+            .all(...(assignedVillaId ? [assignedVillaId] : []));
+          const rows = rawRows.map((s) => [s.sku, s.item_name, s.category_name, s.location_name, s.location_type, s.quantity_available, s.quantity_dirty, s.quantity_damaged]);
           csv = toCsv(['SKU', 'Item', 'Category', 'Location', 'Location Type', 'Available', 'Dirty', 'Damaged'], rows);
         }
         if (!csv) return sendJson(res, 400, { error: 'Unknown report kind' });
@@ -1945,10 +1945,10 @@ const server = http.createServer(async (req, res) => {
 
       // ================= SUPER ADMIN =================
       if (pathname === '/api/super/dashboard' && req.method === 'GET') {
-        activateDueHousekeepingTasks();
-        const totalProperties = db.prepare('SELECT COUNT(*) as c FROM Properties').get().c;
-        const unresolvedAlerts = db.prepare("SELECT COUNT(*) as c FROM Alerts WHERE status != 'Resolved'").get().c;
-        const properties = db
+        await activateDueHousekeepingTasks();
+        const totalProperties = (await db.prepare('SELECT COUNT(*) as c FROM Properties').get()).c;
+        const unresolvedAlerts = (await db.prepare("SELECT COUNT(*) as c FROM Alerts WHERE status != 'Resolved'").get()).c;
+        const properties = await db
           .prepare(
             `SELECT p.*, u.full_name as manager_name, u.email as manager_email
              FROM Properties p
@@ -1956,7 +1956,7 @@ const server = http.createServer(async (req, res) => {
              ORDER BY p.id`
           )
           .all();
-        const alerts = db
+        const alerts = await db
           .prepare(
             `SELECT a.*, p.name as property_name, r.name as room_name, u.full_name as assigned_name
              FROM Alerts a
@@ -1966,7 +1966,7 @@ const server = http.createServer(async (req, res) => {
              ORDER BY a.created_at DESC`
           )
           .all();
-        const staff = db
+        const staff = await db
           .prepare(
             `SELECT u.id, u.email, u.full_name, u.department, u.is_active, r.name as role_name, r.scope
              FROM Users u
@@ -1974,20 +1974,20 @@ const server = http.createServer(async (req, res) => {
              JOIN Roles r ON r.id = ur.role_id`
           )
           .all();
-        const auditLogs = db
+        const auditLogs = await db
           .prepare(
             `SELECT l.*, u.full_name, p.name AS villa_name FROM AuditLogs l LEFT JOIN Users u ON u.id = l.user_id LEFT JOIN Properties p ON p.id = l.villa_id ORDER BY l.created_at DESC LIMIT 100`
           )
           .all();
 
-        const totalBookings = db.prepare('SELECT COUNT(*) as c FROM Reservations').get().c;
-        const upcomingBookings = db
+        const totalBookings = (await db.prepare('SELECT COUNT(*) as c FROM Reservations').get()).c;
+        const upcomingBookings = (await db
           .prepare("SELECT COUNT(*) as c FROM Reservations WHERE check_in >= date('now') AND status != 'Cancelled'")
-          .get().c;
+          .get()).c;
 
-        const pendingHousekeeping = db.prepare("SELECT COUNT(*) as c FROM HousekeepingTasks WHERE status != 'Room Ready'").get().c;
-        const laundryActive = db.prepare("SELECT COUNT(*) as c FROM LaundryRecords WHERE stage != 'Ready'").get().c;
-        const housekeepingTasks = db
+        const pendingHousekeeping = (await db.prepare("SELECT COUNT(*) as c FROM HousekeepingTasks WHERE status != 'Room Ready'").get()).c;
+        const laundryActive = (await db.prepare("SELECT COUNT(*) as c FROM LaundryRecords WHERE stage != 'Ready'").get()).c;
+        const housekeepingTasks = await db
           .prepare(
             `SELECT t.*, p.name as property_name, rm.name as room_name, u.full_name as assigned_name
              FROM HousekeepingTasks t
@@ -1999,7 +1999,7 @@ const server = http.createServer(async (req, res) => {
              LIMIT 12`
           )
           .all();
-        const laundryRecords = db
+        const laundryRecords = await db
           .prepare(
             `SELECT l.*, p.name as property_name, i.name as item_name
              FROM LaundryRecords l
@@ -2024,7 +2024,7 @@ const server = http.createServer(async (req, res) => {
 
       if (pathname.startsWith('/api/super/properties/') && req.method === 'GET') {
         const propId = pathname.split('/').pop();
-        const property = db
+        const property = await db
           .prepare(
             `SELECT p.*, u.full_name AS manager_name, u.email AS manager_email
              FROM Properties p LEFT JOIN Users u ON u.id = p.manager_id
@@ -2032,8 +2032,8 @@ const server = http.createServer(async (req, res) => {
           )
           .get(propId);
         if (!property) return sendJson(res, 404, { error: 'Property not found' });
-        const rooms = db.prepare('SELECT * FROM Rooms WHERE property_id = ? ORDER BY id').all(propId);
-        const bookings = db
+        const rooms = await db.prepare('SELECT * FROM Rooms WHERE property_id = ? ORDER BY id').all(propId);
+        const bookings = await db
           .prepare(
             `SELECT r.*, g.full_name AS guest_name, g.email AS guest_email
              FROM Reservations r
@@ -2042,7 +2042,7 @@ const server = http.createServer(async (req, res) => {
              ORDER BY r.check_in DESC`
           )
           .all(propId);
-        const alerts = db
+        const alerts = await db
           .prepare(
             `SELECT a.*, rm.name AS room_name, u.full_name AS assigned_name
              FROM Alerts a
@@ -2052,8 +2052,8 @@ const server = http.createServer(async (req, res) => {
              ORDER BY CASE a.priority WHEN 'CRITICAL' THEN 0 WHEN 'URGENT' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END, a.created_at DESC`
           )
           .all(propId);
-        activateDueHousekeepingTasks();
-        const housekeepingTasks = db
+        await activateDueHousekeepingTasks();
+        const housekeepingTasks = await db
           .prepare(
             `SELECT t.*, rm.name AS room_name, u.full_name AS assigned_name
              FROM HousekeepingTasks t
@@ -2063,7 +2063,7 @@ const server = http.createServer(async (req, res) => {
              ORDER BY t.due_date ASC, t.created_at DESC`
           )
           .all(propId);
-        const laundryRecords = db
+        const laundryRecords = await db
           .prepare(
             `SELECT l.*, i.name AS item_name
              FROM LaundryRecords l
@@ -2092,26 +2092,26 @@ const server = http.createServer(async (req, res) => {
         }
         const id = `VILLA-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
         const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-        db.prepare(
+        await db.prepare(
           `INSERT INTO Properties (id, slug, name, address, region, property_type, manager_id, bedrooms, max_guests, nightly_rate_gbp, status)
            VALUES (?, ?, ?, ?, ?, ?, 'usr-ops', ?, ?, ?, 'Available')`
         ).run(id, `${slug}-${id.toLowerCase()}`, name, address, region, property_type || 'Country Estate', Number(bedrooms || 4), Number(max_guests || 8), Number(nightly_rate_gbp || 2000));
-        logAudit(user.id, 'PROPERTY_CREATE', 'Property', id, `Created ${name}`);
+        await logAudit(user.id, 'PROPERTY_CREATE', 'Property', id, `Created ${name}`);
         return sendJson(res, 201, { ok: true, id });
       }
 
       if (pathname.startsWith('/api/super/properties/') && req.method === 'PATCH') {
         const propId = pathname.split('/').pop();
         const { nightly_rate_gbp, status, is_published } = await readBody(req);
-        db.prepare(
+        await db.prepare(
           "UPDATE Properties SET nightly_rate_gbp = COALESCE(?, nightly_rate_gbp), status = COALESCE(?, status), is_published = COALESCE(?, is_published), updated_at = datetime('now') WHERE id = ?"
         ).run(nightly_rate_gbp ?? null, status ?? null, is_published ?? null, propId);
-        logAudit(user.id, 'PROPERTY_UPDATE', 'Property', propId, `Updated property ${propId}`);
+        await logAudit(user.id, 'PROPERTY_UPDATE', 'Property', propId, `Updated property ${propId}`);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === '/api/super/reservations' && req.method === 'GET') {
-        const reservations = db
+        const reservations = await db
           .prepare(
             `SELECT r.*, p.name as property_name, g.full_name as guest_name, g.email as guest_email, rm.name as room_name
              FROM Reservations r
@@ -2155,14 +2155,14 @@ const server = http.createServer(async (req, res) => {
         }
         let cleanRoomId = null;
         if (room_id) {
-          const roomRow = db.prepare('SELECT * FROM Rooms WHERE id = ?').get(String(room_id));
+          const roomRow = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(String(room_id));
           if (!roomRow || roomRow.property_id !== property_id) {
             return sendJson(res, 400, { error: 'Invalid room for this villa' });
           }
           cleanRoomId = roomRow.id;
         }
-        const created = withTransaction(() => {
-          const overlap = db
+        const created = await withTransaction(async () => {
+          const overlap = await db
             .prepare(
               `SELECT id FROM Reservations
                WHERE property_id = ? AND status != 'Cancelled'
@@ -2172,10 +2172,10 @@ const server = http.createServer(async (req, res) => {
           if (overlap) {
             throw new Error('DOUBLE_BOOKING');
           }
-          let guest = db.prepare('SELECT id FROM Guests WHERE email = ?').get(guest_email);
+          let guest = await db.prepare('SELECT id FROM Guests WHERE email = ?').get(guest_email);
           if (!guest) {
             const guestId = `GST-${crypto.randomUUID().slice(0, 8)}`;
-            db.prepare('INSERT INTO Guests (id, full_name, email) VALUES (?, ?, ?)').run(
+            await db.prepare('INSERT INTO Guests (id, full_name, email) VALUES (?, ?, ?)').run(
               guestId,
               guest_name,
               guest_email
@@ -2183,12 +2183,12 @@ const server = http.createServer(async (req, res) => {
             guest = { id: guestId };
           }
           const resId = `RES-${crypto.randomUUID().slice(0, 8)}`;
-          db.prepare(
+          await db.prepare(
             `INSERT INTO Reservations (id, property_id, guest_id, room_id, check_in, check_out, check_in_time, check_out_time, guests_count, total_gbp, source, status)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed')`
           ).run(resId, property_id, guest.id, cleanRoomId, check_in, check_out, cleanInTime, cleanOutTime, Number(guests_count || 2), Number(total_gbp || 0), source || 'Direct');
-          createArrivalPreparationTask(property_id, check_in, cleanInTime);
-          logAudit(user.id, 'RESERVATION_CREATE', 'Reservation', resId, `${property_id} (${check_in} to ${check_out})`);
+          await createArrivalPreparationTask(property_id, check_in, cleanInTime);
+          await logAudit(user.id, 'RESERVATION_CREATE', 'Reservation', resId, `${property_id} (${check_in} to ${check_out})`);
           return resId;
         });
         return sendJson(res, 201, { ok: true, id: created });
@@ -2224,8 +2224,8 @@ const server = http.createServer(async (req, res) => {
         if (source !== undefined && !['Direct', 'OTA'].includes(source)) {
           return sendJson(res, 400, { error: 'Source must be Direct or OTA' });
         }
-        withTransaction(() => {
-          const existing = db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
+        await withTransaction(async () => {
+          const existing = await db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
           if (!existing) throw new Error('NOT_FOUND');
           const effProperty = property_id ?? existing.property_id;
           const effIn = check_in ?? existing.check_in;
@@ -2234,7 +2234,7 @@ const server = http.createServer(async (req, res) => {
           if (!Number.isFinite(nights) || nights < 1) throw new Error('INVALID_DATES');
           const effStatus = status ?? existing.status;
           if (effStatus !== 'Cancelled') {
-            const overlap = db
+            const overlap = await db
               .prepare(
                 `SELECT id FROM Reservations
                  WHERE property_id = ? AND status != 'Cancelled' AND id != ?
@@ -2245,25 +2245,25 @@ const server = http.createServer(async (req, res) => {
           }
           let effGuestId = existing.guest_id;
           if (guest_email !== undefined || guest_name !== undefined) {
-            const currentGuest = db.prepare('SELECT * FROM Guests WHERE id = ?').get(existing.guest_id);
+            const currentGuest = await db.prepare('SELECT * FROM Guests WHERE id = ?').get(existing.guest_id);
             const targetEmail = (
               guest_email !== undefined ? String(guest_email).trim().toLowerCase() : currentGuest?.email
             ) || null;
-            let guest = targetEmail ? db.prepare('SELECT * FROM Guests WHERE email = ?').get(targetEmail) : null;
+            let guest = targetEmail ? await db.prepare('SELECT * FROM Guests WHERE email = ?').get(targetEmail) : null;
             if (!guest && targetEmail) {
               const guestId = `GST-${crypto.randomUUID().slice(0, 8)}`;
-              db.prepare('INSERT INTO Guests (id, full_name, email) VALUES (?, ?, ?)').run(
+              await db.prepare('INSERT INTO Guests (id, full_name, email) VALUES (?, ?, ?)').run(
                 guestId,
                 guest_name ? String(guest_name).trim() : currentGuest?.full_name || 'Guest',
                 targetEmail
               );
               guest = { id: guestId };
             } else if (guest && guest_name !== undefined && String(guest_name).trim()) {
-              db.prepare('UPDATE Guests SET full_name = ? WHERE id = ?').run(String(guest_name).trim(), guest.id);
+              await db.prepare('UPDATE Guests SET full_name = ? WHERE id = ?').run(String(guest_name).trim(), guest.id);
             }
             if (guest) effGuestId = guest.id;
           }
-          db.prepare(
+          await db.prepare(
             `UPDATE Reservations
              SET property_id = ?, guest_id = ?, check_in = ?, check_out = ?, check_in_time = COALESCE(?, check_in_time), check_out_time = COALESCE(?, check_out_time), guests_count = ?, total_gbp = ?, source = ?, status = ?
              WHERE id = ?`
@@ -2281,24 +2281,24 @@ const server = http.createServer(async (req, res) => {
             resId
           );
           if (effStatus === 'Checked-Out' && existing.status !== 'Checked-Out') {
-            createCheckoutTurnoverTask(effProperty, effOut, check_out_time ?? existing.check_out_time ?? '11:00');
+            await createCheckoutTurnoverTask(effProperty, effOut, check_out_time ?? existing.check_out_time ?? '11:00');
           }
-          logAudit(user.id, 'RESERVATION_STATUS', 'Reservation', resId, `Updated -> ${effStatus} (${effIn} to ${effOut})`);
+          await logAudit(user.id, 'RESERVATION_STATUS', 'Reservation', resId, `Updated -> ${effStatus} (${effIn} to ${effOut})`);
         });
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname.startsWith('/api/super/reservations/') && req.method === 'DELETE') {
         const resId = pathname.split('/').pop();
-        const existing = db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
+        const existing = await db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
         if (!existing) return sendJson(res, 404, { error: 'Booking not found' });
-        db.prepare('DELETE FROM Reservations WHERE id = ?').run(resId);
-        logAudit(user.id, 'RESERVATION_DELETE', 'Reservation', resId, `Deleted ${existing.check_in} to ${existing.check_out}`);
+        await db.prepare('DELETE FROM Reservations WHERE id = ?').run(resId);
+        await logAudit(user.id, 'RESERVATION_DELETE', 'Reservation', resId, `Deleted ${existing.check_in} to ${existing.check_out}`);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === '/api/super/cms' && req.method === 'GET') {
-        const pages = db.prepare('SELECT * FROM CMSPages ORDER BY updated_at DESC').all();
+        const pages = await db.prepare('SELECT * FROM CMSPages ORDER BY updated_at DESC').all();
         return sendJson(res, 200, { pages });
       }
 
@@ -2306,17 +2306,17 @@ const server = http.createServer(async (req, res) => {
         const { slug, title, content_json, status } = await readBody(req);
         if (!slug || !title) return sendJson(res, 400, { error: 'slug and title required' });
         const id = `CMS-${crypto.randomUUID().slice(0, 8)}`;
-        db.prepare(
+        await db.prepare(
           `INSERT INTO CMSPages (id, slug, title, content_json, status)
            VALUES (?, ?, ?, ?, ?)
            ON CONFLICT(slug) DO UPDATE SET title = excluded.title, content_json = excluded.content_json, status = excluded.status, updated_at = datetime('now')`
         ).run(id, slug, title, JSON.stringify(content_json ?? {}), status === 'published' ? 'published' : 'draft');
-        logAudit(user.id, 'CMS_UPDATE', 'CMSPage', slug, `Saved ${slug} (${status || 'draft'})`);
+        await logAudit(user.id, 'CMS_UPDATE', 'CMSPage', slug, `Saved ${slug} (${status || 'draft'})`);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === '/api/super/analytics' && req.method === 'GET') {
-        const bookings = db
+        const bookings = await db
           .prepare(
             `SELECT r.check_in, r.total_gbp, r.source, r.status, r.property_id, p.name AS property_name
              FROM Reservations r JOIN Properties p ON p.id = r.property_id`
@@ -2378,20 +2378,20 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/super/permissions' && req.method === 'GET') {
-        ensurePermissionsSeeded();
-        const roles = db.prepare('SELECT * FROM Roles ORDER BY scope, name').all();
-        const permissions = db.prepare('SELECT * FROM Permissions ORDER BY module, action').all();
-        const rolePermissions = db.prepare('SELECT role_id, permission_id FROM RolePermissions').all();
+        await ensurePermissionsSeeded();
+        const roles = await db.prepare('SELECT * FROM Roles ORDER BY scope, name').all();
+        const permissions = await db.prepare('SELECT * FROM Permissions ORDER BY module, action').all();
+        const rolePermissions = await db.prepare('SELECT role_id, permission_id FROM RolePermissions').all();
         return sendJson(res, 200, { roles, permissions, rolePermissions });
       }
 
       if (pathname === '/api/super/roles' && req.method === 'GET') {
-        const roles = db.prepare('SELECT * FROM Roles ORDER BY scope, name').all();
+        const roles = await db.prepare('SELECT * FROM Roles ORDER BY scope, name').all();
         return sendJson(res, 200, { roles });
       }
 
       if (pathname === '/api/super/users' && req.method === 'GET') {
-        const rows = db
+        const rows = await db
           .prepare(
             `SELECT u.id, u.email, u.full_name, u.department, u.mobile, u.is_active, u.villa_id, p.name AS villa_name, u.created_at,
                     GROUP_CONCAT(r.id) AS role_ids, GROUP_CONCAT(r.name) AS role_names, GROUP_CONCAT(r.scope) AS role_scopes
@@ -2428,10 +2428,10 @@ const server = http.createServer(async (req, res) => {
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
           return sendJson(res, 400, { error: 'Please enter a valid email address' });
         }
-        if (db.prepare('SELECT id FROM Users WHERE email = ?').get(cleanEmail)) {
+        if (await db.prepare('SELECT id FROM Users WHERE email = ?').get(cleanEmail)) {
           return sendJson(res, 409, { error: 'An account with this email already exists' });
         }
-        const roleRow = role_id ? db.prepare('SELECT * FROM Roles WHERE id = ?').get(role_id) : null;
+        const roleRow = role_id ? await db.prepare('SELECT * FROM Roles WHERE id = ?').get(role_id) : null;
         if (role_id && !roleRow) {
           return sendJson(res, 400, { error: 'Invalid role' });
         }
@@ -2441,7 +2441,7 @@ const server = http.createServer(async (req, res) => {
             ? [String(villa_id).trim()]
             : [];
         for (const vid of cleanVillaIds) {
-          if (!db.prepare('SELECT id FROM Properties WHERE id = ?').get(vid)) {
+          if (!await db.prepare('SELECT id FROM Properties WHERE id = ?').get(vid)) {
             return sendJson(res, 400, { error: 'Invalid villa' });
           }
         }
@@ -2451,8 +2451,8 @@ const server = http.createServer(async (req, res) => {
         if (roleRow?.scope === 'super') cleanVillaIds = [];
         let cleanVillaId = cleanVillaIds[0] || null;
         const id = `usr-${crypto.randomUUID().slice(0, 8)}`;
-        withTransaction(() => {
-          db.prepare('INSERT INTO Users (id, email, password_hash, full_name, department, mobile, villa_id, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)').run(
+        await withTransaction(async () => {
+          await db.prepare('INSERT INTO Users (id, email, password_hash, full_name, department, mobile, villa_id, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)').run(
             id,
             cleanEmail,
             hashPassword(cleanPassword),
@@ -2462,13 +2462,13 @@ const server = http.createServer(async (req, res) => {
             cleanVillaId
           );
           if (role_id) {
-            db.prepare('INSERT INTO UserRoles (user_id, role_id) VALUES (?, ?)').run(id, role_id);
+            await db.prepare('INSERT INTO UserRoles (user_id, role_id) VALUES (?, ?)').run(id, role_id);
           }
           for (const vid of cleanVillaIds) {
-            db.prepare('INSERT OR IGNORE INTO UserVillaAssignments (user_id, villa_id) VALUES (?, ?)').run(id, vid);
+            await db.prepare('INSERT OR IGNORE INTO UserVillaAssignments (user_id, villa_id) VALUES (?, ?)').run(id, vid);
           }
         });
-        logAudit(user.id, 'USER_CREATE', 'User', id, `Created ${cleanEmail}`);
+        await logAudit(user.id, 'USER_CREATE', 'User', id, `Created ${cleanEmail}`);
         return sendJson(res, 201, { ok: true, id });
       }
 
@@ -2478,7 +2478,7 @@ const server = http.createServer(async (req, res) => {
         if (mobile !== undefined && String(mobile).trim() && !/^[+0-9][0-9\s\-()]{6,19}$/.test(String(mobile).trim())) {
           return sendJson(res, 400, { error: 'Enter a valid mobile number' });
         }
-        const existing = db.prepare('SELECT * FROM Users WHERE id = ?').get(targetId);
+        const existing = await db.prepare('SELECT * FROM Users WHERE id = ?').get(targetId);
         if (!existing) return sendJson(res, 404, { error: 'User not found' });
         if (is_active !== undefined && targetId === user.id && !is_active) {
           return sendJson(res, 400, { error: 'You cannot deactivate your own account' });
@@ -2489,25 +2489,25 @@ const server = http.createServer(async (req, res) => {
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
             return sendJson(res, 400, { error: 'Please enter a valid email address' });
           }
-          if (db.prepare('SELECT id FROM Users WHERE email = ? AND id != ?').get(cleanEmail, targetId)) {
+          if (await db.prepare('SELECT id FROM Users WHERE email = ? AND id != ?').get(cleanEmail, targetId)) {
             return sendJson(res, 409, { error: 'An account with this email already exists' });
           }
         }
         if (password !== undefined && String(password).length > 0 && String(password).length < 8) {
           return sendJson(res, 400, { error: 'Password must be at least 8 characters' });
         }
-        if (role_id !== undefined && role_id !== null && !db.prepare('SELECT id FROM Roles WHERE id = ?').get(role_id)) {
+        if (role_id !== undefined && role_id !== null && !await db.prepare('SELECT id FROM Roles WHERE id = ?').get(role_id)) {
           return sendJson(res, 400, { error: 'Invalid role' });
         }
         let cleanVillaId = villa_id !== undefined ? (villa_id ? String(villa_id).trim() : null) : existing.villa_id || null;
-        if (cleanVillaId && !db.prepare('SELECT id FROM Properties WHERE id = ?').get(cleanVillaId)) {
+        if (cleanVillaId && !await db.prepare('SELECT id FROM Properties WHERE id = ?').get(cleanVillaId)) {
           return sendJson(res, 400, { error: 'Invalid villa' });
         }
         let cleanVillaIds = null;
         if (Array.isArray(villa_ids)) {
           cleanVillaIds = [...new Set(villa_ids.map((v) => String(v).trim()).filter(Boolean))];
           for (const vid of cleanVillaIds) {
-            if (!db.prepare('SELECT id FROM Properties WHERE id = ?').get(vid)) {
+            if (!await db.prepare('SELECT id FROM Properties WHERE id = ?').get(vid)) {
               return sendJson(res, 400, { error: 'Invalid villa' });
             }
           }
@@ -2515,12 +2515,12 @@ const server = http.createServer(async (req, res) => {
         }
         let effectiveScope = null;
         if (role_id !== undefined) {
-          effectiveScope = role_id ? db.prepare('SELECT scope FROM Roles WHERE id = ?').get(role_id)?.scope || null : null;
+          effectiveScope = role_id ? (await db.prepare('SELECT scope FROM Roles WHERE id = ?').get(role_id))?.scope || null : null;
         } else {
           effectiveScope =
-            db
+            (await db
               .prepare('SELECT r.scope FROM Roles r JOIN UserRoles ur ON ur.role_id = r.id WHERE ur.user_id = ? LIMIT 1')
-              .get(targetId)?.scope || null;
+              .get(targetId))?.scope || null;
         }
         if (effectiveScope === 'operations' && !cleanVillaId) {
           return sendJson(res, 400, { error: 'Operations accounts must have an assigned villa' });
@@ -2529,8 +2529,8 @@ const server = http.createServer(async (req, res) => {
           cleanVillaId = null;
           cleanVillaIds = [];
         }
-        withTransaction(() => {
-          db.prepare(
+        await withTransaction(async () => {
+          await db.prepare(
             `UPDATE Users
              SET full_name = COALESCE(?, full_name), email = ?, department = COALESCE(?, department),
                  mobile = COALESCE(?, mobile), villa_id = ?,
@@ -2547,60 +2547,60 @@ const server = http.createServer(async (req, res) => {
             targetId
           );
           if (role_id !== undefined) {
-            db.prepare('DELETE FROM UserRoles WHERE user_id = ?').run(targetId);
+            await db.prepare('DELETE FROM UserRoles WHERE user_id = ?').run(targetId);
             if (role_id) {
-              db.prepare('INSERT INTO UserRoles (user_id, role_id) VALUES (?, ?)').run(targetId, role_id);
+              await db.prepare('INSERT INTO UserRoles (user_id, role_id) VALUES (?, ?)').run(targetId, role_id);
             }
           }
           // Keep the join table (read by the ops guard) in sync with villa_id.
           // Unchanged primary villa leaves existing multi-villa pairs intact.
           if (effectiveScope === 'super') {
-            db.prepare('DELETE FROM UserVillaAssignments WHERE user_id = ?').run(targetId);
+            await db.prepare('DELETE FROM UserVillaAssignments WHERE user_id = ?').run(targetId);
           } else if (cleanVillaIds) {
-            db.prepare('DELETE FROM UserVillaAssignments WHERE user_id = ?').run(targetId);
+            await db.prepare('DELETE FROM UserVillaAssignments WHERE user_id = ?').run(targetId);
             for (const vid of cleanVillaIds) {
-              db.prepare('INSERT OR IGNORE INTO UserVillaAssignments (user_id, villa_id) VALUES (?, ?)').run(targetId, vid);
+              await db.prepare('INSERT OR IGNORE INTO UserVillaAssignments (user_id, villa_id) VALUES (?, ?)').run(targetId, vid);
             }
           } else if (villa_id !== undefined && cleanVillaId !== (existing.villa_id || null)) {
-            db.prepare('DELETE FROM UserVillaAssignments WHERE user_id = ?').run(targetId);
+            await db.prepare('DELETE FROM UserVillaAssignments WHERE user_id = ?').run(targetId);
             if (cleanVillaId) {
-              db.prepare('INSERT OR IGNORE INTO UserVillaAssignments (user_id, villa_id) VALUES (?, ?)').run(targetId, cleanVillaId);
+              await db.prepare('INSERT OR IGNORE INTO UserVillaAssignments (user_id, villa_id) VALUES (?, ?)').run(targetId, cleanVillaId);
             }
           }
         });
-        logAudit(user.id, 'USER_UPDATE', 'User', targetId, `Updated ${cleanEmail}`);
+        await logAudit(user.id, 'USER_UPDATE', 'User', targetId, `Updated ${cleanEmail}`);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname.startsWith('/api/super/users/') && req.method === 'DELETE') {
         const targetId = pathname.split('/').pop();
-        const existing = db.prepare('SELECT * FROM Users WHERE id = ?').get(targetId);
+        const existing = await db.prepare('SELECT * FROM Users WHERE id = ?').get(targetId);
         if (!existing) return sendJson(res, 404, { error: 'User not found' });
         if (targetId === user.id) {
           return sendJson(res, 400, { error: 'You cannot delete your own account' });
         }
         const isSuperTarget =
-          db
+          (await db
             .prepare(
               `SELECT COUNT(*) AS c FROM UserRoles ur JOIN Roles r ON r.id = ur.role_id
                WHERE ur.user_id = ? AND r.scope = 'super'`
             )
-            .get(targetId).c > 0;
+            .get(targetId)).c > 0;
         if (isSuperTarget) {
-          const superCount = db
+          const superCount = (await db
             .prepare(
               `SELECT COUNT(DISTINCT ur.user_id) AS c FROM UserRoles ur JOIN Roles r ON r.id = ur.role_id
                WHERE r.scope = 'super'`
             )
-            .get().c;
+            .get()).c;
           if (superCount <= 1) {
             return sendJson(res, 400, { error: 'Cannot delete the last Super Administrator account' });
           }
         }
         // Guest accounts with booking history are protected — deactivate instead.
-        const linkedGuest = db.prepare('SELECT id FROM Guests WHERE email = ?').get(existing.email);
+        const linkedGuest = await db.prepare('SELECT id FROM Guests WHERE email = ?').get(existing.email);
         if (linkedGuest) {
-          const bookingCount = db.prepare('SELECT COUNT(*) AS c FROM Reservations WHERE guest_id = ?').get(linkedGuest.id).c;
+          const bookingCount = (await db.prepare('SELECT COUNT(*) AS c FROM Reservations WHERE guest_id = ?').get(linkedGuest.id)).c;
           if (bookingCount > 0) {
             return sendJson(res, 409, {
               error: 'This guest has booking history — deactivate the account instead of deleting so past stays are preserved.',
@@ -2608,64 +2608,67 @@ const server = http.createServer(async (req, res) => {
           }
         }
         // Users with open assigned work are protected — reassign or deactivate instead.
-        const openAssigned = [
+        let openAssigned = 0;
+        for (const sql of [
           "SELECT COUNT(*) AS c FROM HousekeepingTasks WHERE assigned_to = ? AND status != 'Room Ready'",
           "SELECT COUNT(*) AS c FROM MaintenanceRequests WHERE assigned_to = ? AND status NOT IN ('Completed', 'Verified')",
           "SELECT COUNT(*) AS c FROM Alerts WHERE assigned_to = ? AND status != 'Resolved'",
           "SELECT COUNT(*) AS c FROM Tasks WHERE assigned_to = ? AND status IN ('Pending', 'In Progress')",
-        ].reduce((sum, sql) => sum + db.prepare(sql).get(targetId).c, 0);
+        ]) {
+          openAssigned += (await db.prepare(sql).get(targetId)).c;
+        }
         if (openAssigned > 0) {
           return sendJson(res, 409, {
             error: 'This user still has open assigned work — reassign it or deactivate the account instead of deleting.',
           });
         }
         try {
-          withTransaction(() => {
-            db.prepare('UPDATE Properties SET manager_id = NULL WHERE manager_id = ?').run(targetId);
-            db.prepare('UPDATE HousekeepingTasks SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
-            db.prepare('UPDATE MaintenanceRequests SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
-            db.prepare('UPDATE Alerts SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
-            db.prepare('UPDATE Tasks SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
-            db.prepare('UPDATE TurnoverInspections SET inspector_id = ? WHERE inspector_id = ?').run(user.id, targetId);
-            db.prepare('UPDATE AuditLogs SET user_id = NULL WHERE user_id = ?').run(targetId);
-            db.prepare('DELETE FROM Messages WHERE sender_id = ?').run(targetId);
+          await withTransaction(async () => {
+            await db.prepare('UPDATE Properties SET manager_id = NULL WHERE manager_id = ?').run(targetId);
+            await db.prepare('UPDATE HousekeepingTasks SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
+            await db.prepare('UPDATE MaintenanceRequests SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
+            await db.prepare('UPDATE Alerts SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
+            await db.prepare('UPDATE Tasks SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
+            await db.prepare('UPDATE TurnoverInspections SET inspector_id = ? WHERE inspector_id = ?').run(user.id, targetId);
+            await db.prepare('UPDATE AuditLogs SET user_id = NULL WHERE user_id = ?').run(targetId);
+            await db.prepare('DELETE FROM Messages WHERE sender_id = ?').run(targetId);
             if (linkedGuest) {
-              db.prepare('DELETE FROM Reviews WHERE guest_id = ?').run(linkedGuest.id);
-              db.prepare('DELETE FROM Guests WHERE id = ?').run(linkedGuest.id);
+              await db.prepare('DELETE FROM Reviews WHERE guest_id = ?').run(linkedGuest.id);
+              await db.prepare('DELETE FROM Guests WHERE id = ?').run(linkedGuest.id);
             }
-            db.prepare('DELETE FROM UserRoles WHERE user_id = ?').run(targetId);
-            db.prepare('DELETE FROM Users WHERE id = ?').run(targetId);
+            await db.prepare('DELETE FROM UserRoles WHERE user_id = ?').run(targetId);
+            await db.prepare('DELETE FROM Users WHERE id = ?').run(targetId);
           });
         } catch {
           return sendJson(res, 409, {
             error: 'This user is linked to existing records and cannot be deleted — deactivate the account instead.',
           });
         }
-        logAudit(user.id, 'USER_DELETE', 'User', targetId, `Deleted ${existing.email}`);
+        await logAudit(user.id, 'USER_DELETE', 'User', targetId, `Deleted ${existing.email}`);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname.startsWith('/api/super/staff/') && pathname.endsWith('/status') && req.method === 'PATCH') {
         const targetId = pathname.split('/')[4];
         const { is_active } = await readBody(req);
-        db.prepare('UPDATE Users SET is_active = ? WHERE id = ?').run(is_active ? 1 : 0, targetId);
-        logAudit(user.id, 'STAFF_STATUS', 'User', targetId, `is_active -> ${is_active ? 1 : 0}`);
+        await db.prepare('UPDATE Users SET is_active = ? WHERE id = ?').run(is_active ? 1 : 0, targetId);
+        await logAudit(user.id, 'STAFF_STATUS', 'User', targetId, `is_active -> ${is_active ? 1 : 0}`);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname.startsWith('/api/super/staff/') && pathname.endsWith('/role') && req.method === 'PATCH') {
         const targetId = pathname.split('/')[4];
         const { role_id } = await readBody(req);
-        withTransaction(() => {
-          db.prepare('DELETE FROM UserRoles WHERE user_id = ?').run(targetId);
-          db.prepare('INSERT INTO UserRoles (user_id, role_id) VALUES (?, ?)').run(targetId, role_id);
+        await withTransaction(async () => {
+          await db.prepare('DELETE FROM UserRoles WHERE user_id = ?').run(targetId);
+          await db.prepare('INSERT INTO UserRoles (user_id, role_id) VALUES (?, ?)').run(targetId, role_id);
         });
-        logAudit(user.id, 'ROLE_CHANGE', 'User', targetId, `Assigned role ${role_id}`);
+        await logAudit(user.id, 'ROLE_CHANGE', 'User', targetId, `Assigned role ${role_id}`);
         return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === '/api/super/reports/export' && req.method === 'GET') {
-        const props = db.prepare('SELECT id, name, region, bedrooms, max_guests, nightly_rate_gbp, status FROM Properties ORDER BY id').all();
+        const props = await db.prepare('SELECT id, name, region, bedrooms, max_guests, nightly_rate_gbp, status FROM Properties ORDER BY id').all();
         const header = 'ID,Name,Region,Bedrooms,MaxGuests,NightlyRateGBP,Status';
         const rows = props.map((p) => `${p.id},"${p.name}","${p.region}",${p.bedrooms},${p.max_guests},${p.nightly_rate_gbp},${p.status}`);
         res.writeHead(200, {

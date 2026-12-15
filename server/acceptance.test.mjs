@@ -11,9 +11,10 @@ for (const suffix of ['', '-wal', '-shm']) {
   if (fs.existsSync(DB_PATH + suffix)) fs.unlinkSync(DB_PATH + suffix);
 }
 
-const server = spawn('node', ['server/index.mjs'], {
+const server = spawn('node', ['--env-file-if-exists=.env', 'server/index.mjs'], {
   env: { ...process.env, PORT: '4005', AUREVA_DB_PATH: DB_PATH },
-  stdio: 'pipe',
+  // 'ignore' (not 'pipe'): an unread pipe buffer can deadlock a chatty seed.
+  stdio: 'ignore',
 });
 
 const BASE = 'http://localhost:4005/api';
@@ -28,12 +29,13 @@ async function api(pathUrl, options = {}) {
 }
 
 async function waitForHealth() {
-  for (let i = 0; i < 120; i++) {
+  // Fresh-database seeding (esp. MySQL) can take over a minute.
+  for (let i = 0; i < 240; i++) {
     try {
       const r = await api('/health');
       if (r.status === 200) return;
     } catch {
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 500));
     }
   }
   throw new Error('Server failed to start');
