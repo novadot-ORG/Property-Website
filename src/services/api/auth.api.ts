@@ -172,6 +172,41 @@ export async function getGuestProfile(token: string): Promise<GuestProfileRespon
   return response.data;
 }
 
+export interface UpdateGuestProfilePayload {
+  full_name: string;
+  mobile?: string | null;
+  preferences?: string | null;
+}
+
+export async function updateGuestProfile(
+  token: string,
+  payload: UpdateGuestProfilePayload
+): Promise<{
+  ok: true;
+  user: GuestProfileResponse['user'];
+  guest: GuestProfileResponse['guest'];
+}> {
+  const response = await apiClient.patch<{
+    ok: true;
+    user: GuestProfileResponse['user'];
+    guest: GuestProfileResponse['guest'];
+  }>('/guest/profile', payload, guestHeaders(token));
+
+  const current = getGuestSession();
+  if (current) {
+    setGuestSession({
+      token: current.token,
+      user: {
+        ...current.user,
+        full_name: response.data.user.full_name,
+        mobile: response.data.user.mobile ?? null,
+      },
+    });
+  }
+
+  return response.data;
+}
+
 export async function getGuestBookings(token: string): Promise<{ bookings: GuestBooking[] }> {
   const response = await apiClient.get<{ bookings: GuestBooking[] }>('/guest/bookings', guestHeaders(token));
   return response.data;

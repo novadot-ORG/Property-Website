@@ -58,7 +58,7 @@ export function PublicFooter() {
                 </li>
               )}
               <li>
-                <Link to={ROUTES.register} className="hover:text-[#D5B77A] transition-colors">
+                <Link to={ROUTES.membership} className="hover:text-[#D5B77A] transition-colors">
                   Request Membership
                 </Link>
               </li>

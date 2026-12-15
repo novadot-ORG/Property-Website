@@ -418,6 +418,54 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
+      if (pathname === '/api/guest/profile' && (req.method === 'PATCH' || req.method === 'PUT')) {
+        const { full_name, mobile, preferences } = await readBody(req);
+        const cleanName = typeof full_name === 'string' ? full_name.trim() : '';
+        if (cleanName.length < 2) {
+          return sendJson(res, 400, { error: 'Full name must be at least 2 characters.' });
+        }
+        const cleanMobile = typeof mobile === 'string' && mobile.trim() ? mobile.trim() : null;
+        const cleanPrefs = typeof preferences === 'string' && preferences.trim() ? preferences.trim() : null;
+
+        db.prepare('UPDATE Users SET full_name = ?, mobile = ? WHERE id = ?').run(
+          cleanName,
+          cleanMobile,
+          guestUser.id
+        );
+
+        const existingGuest = db.prepare('SELECT id FROM Guests WHERE email = ?').get(guestUser.email);
+        if (existingGuest) {
+          db.prepare('UPDATE Guests SET full_name = ?, phone = ?, preferences = ? WHERE id = ?').run(
+            cleanName,
+            cleanMobile,
+            cleanPrefs,
+            existingGuest.id
+          );
+        } else {
+          const guestId = `GST-${crypto.randomUUID().slice(0, 8)}`;
+          db.prepare('INSERT INTO Guests (id, full_name, email, phone, preferences) VALUES (?, ?, ?, ?, ?)').run(
+            guestId,
+            cleanName,
+            guestUser.email,
+            cleanMobile,
+            cleanPrefs
+          );
+        }
+
+        const account = db
+          .prepare('SELECT id, email, full_name, department, mobile, is_active, created_at FROM Users WHERE id = ?')
+          .get(guestUser.id);
+        const guest =
+          db.prepare('SELECT id, full_name, email, phone, preferences, created_at FROM Guests WHERE email = ?').get(guestUser.email) ??
+          null;
+
+        return sendJson(res, 200, {
+          ok: true,
+          user: { ...account, roles: guestUser.roles },
+          guest,
+        });
+      }
+
       if (pathname === '/api/guest/bookings' && req.method === 'GET') {
         const bookings = db
           .prepare(
@@ -981,8 +1029,8 @@ const server = http.createServer(async (req, res) => {
             `SELECT a.*, p.name as property_name, r.name as room_name
              FROM Assets a
              JOIN Properties p ON p.id = a.property_id
-             ${assignedVillaId ? 'WHERE a.property_id = ?' : ''}
-             LEFT JOIN Rooms r ON r.id = a.room_id`
+             LEFT JOIN Rooms r ON r.id = a.room_id
+             ${assignedVillaId ? 'WHERE a.property_id = ?' : ''}`
           )
           .all(...(assignedVillaId ? [assignedVillaId] : []));
         return sendJson(res, 200, { assets });

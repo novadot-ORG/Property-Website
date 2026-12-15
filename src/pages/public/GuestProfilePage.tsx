@@ -1,7 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { CalendarDays, ChevronDown, LogOut } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, Crown, LogOut, Pencil, X } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
+import {
+  MEMBERSHIP_TIERS,
+  getGuestMembership,
+  type GuestMembershipRecord,
+} from '@/constants/membership';
 import { PageHead } from '@/components/common/PageHead';
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy } from '@/utils/date';
@@ -10,6 +15,7 @@ import {
   getGuestBookings,
   getGuestProfile,
   getGuestSession,
+  updateGuestProfile,
   type GuestBooking,
   type GuestProfileResponse,
 } from '@/services/api/auth.api';
@@ -50,6 +56,14 @@ export function GuestProfilePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expandedBookingId, setExpandedBookingId] = useState<string | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editFullName, setEditFullName] = useState('');
+  const [editMobile, setEditMobile] = useState('');
+  const [editPreferences, setEditPreferences] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [membership, setMembership] = useState<GuestMembershipRecord | null>(null);
 
   useEffect(() => {
     const session = getGuestSession();
@@ -63,6 +77,7 @@ export function GuestProfilePage() {
         if (cancelled) return;
         setProfile(profileRes);
         setBookings(bookingsRes.bookings);
+        setMembership(getGuestMembership(profileRes.user.email));
       })
       .catch((err) => {
         if (!cancelled) {
@@ -95,6 +110,46 @@ export function GuestProfilePage() {
     navigate(ROUTES.home);
   };
 
+  const startEditing = () => {
+    if (!profile) return;
+    setEditFullName(profile.user.full_name);
+    setEditMobile(profile.user.mobile || profile.guest?.phone || '');
+    setEditPreferences(profile.guest?.preferences || '');
+    setSaveError(null);
+    setSaveSuccess(false);
+    setIsEditing(true);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const session = getGuestSession();
+    if (!session) {
+      navigate(`${ROUTES.login}?redirect=${encodeURIComponent(ROUTES.guest.profile)}`, { replace: true });
+      return;
+    }
+    const cleanName = editFullName.trim();
+    if (cleanName.length < 2) {
+      setSaveError('Full name must be at least 2 characters.');
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await updateGuestProfile(session.token, {
+        full_name: cleanName,
+        mobile: editMobile.trim() || null,
+        preferences: editPreferences.trim() || null,
+      });
+      setProfile((prev) => (prev ? { ...prev, user: res.user, guest: res.guest } : prev));
+      setIsEditing(false);
+      setSaveSuccess(true);
+    } catch (err) {
+      setSaveError(errorMessageOf(err, 'Unable to update your profile. Please try again.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="mx-auto max-w-6xl px-4 py-20 text-center text-sm text-[#5B4632]">
@@ -125,16 +180,24 @@ export function GuestProfilePage() {
   const { user, guest, stats } = profile;
   const accountType =
     user.roles.length > 0 ? user.roles.map((r) => r.name).join(', ') : 'Guest account — direct booking member';
+  const membershipTierDetails = membership
+    ? MEMBERSHIP_TIERS.find((t) => t.id === membership.tierId) ?? null
+    : null;
 
   const detailRows: Array<{ label: string; value: string }> = [
     { label: 'Full Name', value: user.full_name },
     { label: 'Email', value: user.email },
     { label: 'Account Type', value: accountType },
+    {
+      label: 'Membership',
+      value: membership
+        ? `${membership.tierId} (${membership.annualFee} / year · ${membership.status})`
+        : 'Standard Guest — No Private Membership',
+    },
     { label: 'Department', value: user.department || '—' },
     { label: 'Status', value: user.is_active ? 'Active' : 'Inactive' },
     { label: 'Member Since', value: formatDateDdMmYyyy(user.created_at) },
     { label: 'Mobile Number', value: user.mobile || guest?.phone || 'Not set' },
-    { label: 'Phone', value: guest?.phone || 'Not set' },
     { label: 'Stay Preferences', value: guest?.preferences || 'Not set' },
   ];
 
@@ -165,6 +228,12 @@ export function GuestProfilePage() {
                 >
                   {user.is_active ? 'Active' : 'Inactive'}
                 </span>
+                {membership && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[#D5B77A] bg-[#18271D] px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-[#FBE8AC]">
+                    <Crown className="h-3 w-3" aria-hidden="true" />
+                    {membership.tierId} · {membership.status}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -197,15 +266,172 @@ export function GuestProfilePage() {
 
         {/* Account details */}
         <section className="rounded-2xl border border-[#EAE0D0] bg-white p-6">
-          <h2 className="font-editorial text-2xl text-[#241B13]">Account Details</h2>
-          <dl className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-2">
-            {detailRows.map((row) => (
-              <div key={row.label} className="flex items-baseline justify-between gap-4 border-b border-[#EAE0D0]/60 pb-2">
-                <dt className="text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">{row.label}</dt>
-                <dd className="text-right text-sm text-[#241B13]">{row.value}</dd>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-editorial text-2xl text-[#241B13]">Account Details</h2>
+            {!isEditing && (
+              <button
+                type="button"
+                onClick={startEditing}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-3.5 py-1.5 text-xs font-medium uppercase tracking-wider text-[#241B13] transition-colors hover:border-[#9A5A17] hover:bg-[#F4D9A0]/40"
+              >
+                <Pencil className="h-3.5 w-3.5 text-[#9A5A17]" aria-hidden="true" />
+                Edit Profile
+              </button>
+            )}
+          </div>
+
+          {saveSuccess && !isEditing && (
+            <div
+              role="status"
+              className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800"
+            >
+              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Profile updated successfully.
+            </div>
+          )}
+
+          {isEditing ? (
+            <form onSubmit={handleSaveProfile} className="mt-4 space-y-4">
+              {saveError && (
+                <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+                  {saveError}
+                </div>
+              )}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">
+                  Full Name
+                  <input
+                    type="text"
+                    required
+                    value={editFullName}
+                    onChange={(e) => setEditFullName(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-[#D8D3C8] bg-white px-3 py-2 text-sm text-[#241B13] focus:border-[#18271D] focus:outline-none"
+                  />
+                </label>
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">
+                  Mobile Number
+                  <input
+                    type="tel"
+                    placeholder="+44 7700 900077"
+                    value={editMobile}
+                    onChange={(e) => setEditMobile(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-[#D8D3C8] bg-white px-3 py-2 text-sm text-[#241B13] placeholder:text-[#858B78] focus:border-[#18271D] focus:outline-none"
+                  />
+                </label>
               </div>
-            ))}
-          </dl>
+              <label className="block text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">
+                Stay Preferences
+                <textarea
+                  rows={3}
+                  placeholder="Dietary requirements, pillow preferences, early check-in, private transfers..."
+                  value={editPreferences}
+                  onChange={(e) => setEditPreferences(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-[#D8D3C8] bg-white px-3 py-2 text-sm text-[#241B13] placeholder:text-[#858B78] focus:border-[#18271D] focus:outline-none"
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#18271D] px-5 py-2 text-xs font-semibold uppercase tracking-wider text-[#F5F0E7] hover:bg-[#24382B] disabled:opacity-60"
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  {saving ? 'Saving…' : 'Save Changes'}
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => {
+                    setIsEditing(false);
+                    setSaveError(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-xs font-medium uppercase tracking-wider text-[#5B4632] hover:bg-[#FAF6EE] disabled:opacity-60"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            <dl className="mt-4 grid gap-x-8 gap-y-3 sm:grid-cols-2">
+              {detailRows.map((row) => (
+                <div key={row.label} className="flex items-baseline justify-between gap-4 border-b border-[#EAE0D0]/60 pb-2">
+                  <dt className="text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">{row.label}</dt>
+                  <dd className="text-right text-sm text-[#241B13]">{row.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </section>
+
+        {/* Membership */}
+        <section className="rounded-2xl border border-[#EAE0D0] bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2 font-editorial text-2xl text-[#241B13]">
+              <Crown className="h-5 w-5 text-[#9A5A17]" aria-hidden="true" />
+              My Membership
+            </h2>
+            <Link
+              to={ROUTES.membership}
+              className="rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-3.5 py-1.5 text-xs font-medium uppercase tracking-wider text-[#241B13] transition-colors hover:border-[#9A5A17] hover:bg-[#F4D9A0]/40"
+            >
+              {membership ? 'View / Change Plan' : 'Explore Membership'}
+            </Link>
+          </div>
+
+          {membership ? (
+            <div className="mt-4 rounded-xl border border-[#D5B77A]/50 bg-[#FAF6EE] p-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-editorial text-2xl text-[#171916]">{membership.tierId}</span>
+                    <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-900">
+                      {membership.status}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#5B4632]">
+                    Reference: <span className="font-mono font-semibold text-[#241B13]">{membership.reference}</span> ·
+                    Preferred Region: <strong className="font-medium text-[#241B13]">{membership.preferredRegion}</strong>
+                  </p>
+                </div>
+                <div className="text-left sm:text-right">
+                  <p className="font-editorial text-2xl font-semibold text-[#171916]">
+                    {membership.annualFee} <span className="text-xs font-normal text-[#5B4632]">/ year</span>
+                  </p>
+                  <p className="text-[11px] text-[#5B4632]">
+                    Requested on {formatDateDdMmYyyy(membership.requestedAt)}
+                  </p>
+                </div>
+              </div>
+
+              {membershipTierDetails && (
+                <ul className="mt-4 grid gap-2 border-t border-[#EAE0D0] pt-4 sm:grid-cols-2">
+                  {membershipTierDetails.benefits.map((benefit) => (
+                    <li key={benefit} className="flex items-start gap-2 text-xs text-[#241B13]">
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9A5A17]" aria-hidden="true" />
+                      <span>{benefit}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-dashed border-[#EAE0D0] bg-[#FAF6EE] px-5 py-4">
+              <div>
+                <p className="text-sm font-medium text-[#241B13]">Standard Guest Account (Direct Booking Member)</p>
+                <p className="mt-0.5 text-xs text-[#5B4632]">
+                  You do not have an active AUREVA Private Membership yet. View tiers, annual pricing, and member
+                  savings to apply.
+                </p>
+              </div>
+              <Link
+                to={ROUTES.membership}
+                className="inline-flex items-center justify-center rounded-lg bg-[#18271D] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F5F0E7] hover:bg-[#24382B]"
+              >
+                Request Membership
+              </Link>
+            </div>
+          )}
         </section>
 
         {/* Bookings */}
