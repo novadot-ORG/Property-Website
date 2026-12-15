@@ -146,7 +146,7 @@ export function OpsFinancePage() {
     );
   }
 
-  const { totals, byProperty, bySource, bookings } = finance;
+  const { totals, byProperty, bySource, bookings, membershipPayments, membershipTotals } = finance;
 
   return (
     <div className="bg-[#FAF6EE] py-10">
@@ -352,6 +352,72 @@ export function OpsFinancePage() {
             ))}
           </div>
         </section>
+        )}
+
+        {isSuperView && (
+          <section className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-editorial text-2xl text-[#241B13]">
+                Membership Payments ({membershipPayments?.length ?? 0})
+              </h2>
+              {membershipTotals && (
+                <p className="text-xs text-[#5B4632]">
+                  Collected {formatCurrencyGbp(membershipTotals.collectedGbp)} · {membershipTotals.activeMembers}{' '}
+                  active member(s)
+                </p>
+              )}
+            </div>
+            {!membershipPayments || membershipPayments.length === 0 ? (
+              <p className="mt-4 text-xs text-[#5B4632]">No membership payments recorded yet.</p>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-[#EAE0D0] text-[11px] uppercase tracking-wider text-[#5B4632]">
+                      <th className="py-3 pr-4">Reference</th>
+                      <th className="py-3 pr-4">Guest</th>
+                      <th className="py-3 pr-4">Tier</th>
+                      <th className="py-3 pr-4">Amount</th>
+                      <th className="py-3 pr-4">Card</th>
+                      <th className="py-3 pr-4">Paid</th>
+                      <th className="py-3">Membership</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EAE0D0]/60">
+                    {membershipPayments.map((p) => (
+                      <tr key={p.id} className="hover:bg-[#FAF6EE]/60">
+                        <td className="py-3 pr-4 font-mono text-xs text-[#5B4632]">{p.reference}</td>
+                        <td className="py-3 pr-4">
+                          <p className="font-medium text-[#241B13]">{p.guest_name ?? p.guest_email}</p>
+                          <p className="text-xs text-[#5B4632]">{p.guest_email}</p>
+                        </td>
+                        <td className="py-3 pr-4 text-[#5B4632]">{p.tier_id}</td>
+                        <td className="whitespace-nowrap py-3 pr-4 font-medium text-[#241B13]">
+                          {formatCurrencyGbp(p.amount_gbp)}
+                        </td>
+                        <td className="py-3 pr-4 text-[#5B4632]">
+                          {p.card_brand ?? 'Card'} ••{p.card_last4 ?? '----'}
+                        </td>
+                        <td className="whitespace-nowrap py-3 pr-4 text-[#5B4632]">
+                          {formatDateDdMmYyyy(p.paid_at)}
+                        </td>
+                        <td className="py-3">
+                          <span className="inline-block whitespace-nowrap rounded-full border border-[#EAE0D0] bg-[#FAF6EE] px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-[#5B4632]">
+                            {p.membership_status} · {p.payment_status}
+                          </span>
+                          {p.period_end && (
+                            <p className="mt-1 text-[11px] text-[#5B4632]">
+                              Until {formatDateDdMmYyyy(p.period_end)}
+                            </p>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         )}
 
         {isSuperView && analytics && (() => {

@@ -17,6 +17,15 @@ export function VillaShowcaseVideo({ villaName, images }: VillaShowcaseVideoProp
   const slides = images.slice(0, 5);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
+  const [failedIndices, setFailedIndices] = useState<Record<number, boolean>>({});
+
+  const FALLBACK_IMAGES = [
+    'https://images.unsplash.com/photo-1580587771525-78b9dba3b914?auto=format&fit=crop&w=1400&q=85',
+    'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=1400&q=85',
+    'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1400&q=85',
+    'https://images.unsplash.com/photo-1616594039964-ae9021a400a0?auto=format&fit=crop&w=1400&q=85',
+    'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?auto=format&fit=crop&w=1400&q=85',
+  ];
 
   useEffect(() => {
     if (!isPlaying || slides.length <= 1) return;
@@ -48,11 +57,21 @@ export function VillaShowcaseVideo({ villaName, images }: VillaShowcaseVideoProp
       >
         {slides.map((src, idx) => {
           const isActive = idx === activeIndex;
+          const resolvedSrc = failedIndices[idx]
+            ? (FALLBACK_IMAGES[idx] ?? FALLBACK_IMAGES[0])
+            : src.startsWith('http')
+              ? src
+              : encodeURI(src);
           return (
             <img
               key={`${src}-${idx}`}
-              src={src}
+              src={resolvedSrc}
               alt={`${villaName} — ${SPACE_LABELS[idx] ?? `Space ${idx + 1}`}`}
+              loading="eager"
+              decoding="async"
+              onError={() =>
+                setFailedIndices((prev) => (prev[idx] ? prev : { ...prev, [idx]: true }))
+              }
               className={`absolute inset-0 h-full w-full object-cover transition-all duration-[1800ms] ease-out ${
                 isActive ? 'opacity-100 scale-105' : 'opacity-0 scale-100'
               }`}

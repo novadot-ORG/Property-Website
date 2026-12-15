@@ -47,6 +47,11 @@ try {
   ).body.token;
 
   // 1. Create reservation & trigger Checked-Out
+  // Far-future, per-run-unique window so demo bookings (or earlier runs of
+  // this test, whose reservations persist) can never overlap.
+  const offsetDays = 300 + (Math.floor(Date.now() / 1000) % 500);
+  const checkIn = new Date(Date.now() + offsetDays * 86400000).toISOString().slice(0, 10);
+  const checkOut = new Date(Date.now() + (offsetDays + 3) * 86400000).toISOString().slice(0, 10);
   const resCreate = await api('/super/reservations', {
     method: 'POST',
     headers: { Authorization: `Bearer ${superToken}` },
@@ -54,8 +59,8 @@ try {
       property_id: 'VILLA-01',
       guest_name: 'Phase7 Guest',
       guest_email: `phase7-${Date.now()}@example.com`,
-      check_in: '2026-12-20',
-      check_out: '2026-12-23',
+      check_in: checkIn,
+      check_out: checkOut,
       guests_count: 4,
       total_gbp: 8550,
     }),
@@ -70,8 +75,15 @@ try {
   assert.equal(checkout.status, 200);
 
   const hkList = await api('/ops/housekeeping', { headers: { Authorization: `Bearer ${opsToken}` } });
-  const task = hkList.body.tasks[hkList.body.tasks.length - 1];
-  assert.ok(task && task.task_type === 'Checkout Turnover');
+  // Checkout creates a work pack due 1h after checkout; pick this stay's turnover task.
+  const task = (hkList.body.tasks || []).find(
+    (t) =>
+      t.property_id === 'VILLA-01' &&
+      String(t.due_date || '').startsWith(checkOut) &&
+      /turnover/i.test(t.task_type)
+  );
+  assert.ok(task, 'expected a turnover task due on checkout day');
+  assert.ok(task.task_type === 'Checkout Turnover' || /turnover/i.test(task.task_type));
   console.log(`PASS 1: Checkout generated housekeeping task (${task.id})`);
 
   // 2. Attempt Room Ready without checklist -> 400

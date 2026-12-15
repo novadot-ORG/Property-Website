@@ -594,6 +594,27 @@ export interface OpsFinanceData {
   }>;
   bySource: Array<{ source: string; bookings: number; revenueGbp: number }>;
   bookings: SuperReservation[];
+  membershipPayments?: Array<{
+    id: string;
+    membership_id: string;
+    reference: string;
+    tier_id: string;
+    guest_email: string;
+    guest_name: string | null;
+    amount_gbp: number;
+    card_brand: string | null;
+    card_last4: string | null;
+    payment_status: string;
+    paid_at: string;
+    membership_status: string;
+    period_start: string | null;
+    period_end: string | null;
+  }>;
+  membershipTotals?: {
+    collectedGbp: number;
+    activeMembers: number;
+    paymentsCount: number;
+  };
 }
 
 export interface SuperAnalyticsData {

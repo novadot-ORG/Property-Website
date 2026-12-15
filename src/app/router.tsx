@@ -30,6 +30,21 @@ const GuestProfilePage = lazy(() =>
 const RequestMembershipPage = lazy(() =>
   import('@/pages/public/RequestMembershipPage').then((m) => ({ default: m.RequestMembershipPage }))
 );
+const MembershipCheckoutPage = lazy(() =>
+  import('@/pages/public/MembershipCheckoutPage').then((m) => ({ default: m.MembershipCheckoutPage }))
+);
+const AboutPage = lazy(() =>
+  import('@/pages/public/AboutPage').then((m) => ({ default: m.AboutPage }))
+);
+const ContactPage = lazy(() =>
+  import('@/pages/public/ContactPage').then((m) => ({ default: m.ContactPage }))
+);
+const JournalPage = lazy(() =>
+  import('@/pages/public/JournalPage').then((m) => ({ default: m.JournalPage }))
+);
+const DestinationsPage = lazy(() =>
+  import('@/pages/public/DestinationsPage').then((m) => ({ default: m.DestinationsPage }))
+);
 const OperationsAdminPage = lazy(() =>
   import('@/pages/admin/OperationsAdminPage').then((m) => ({ default: m.OperationsAdminPage }))
 );
@@ -98,6 +113,11 @@ export const router = createBrowserRouter([
       { path: ROUTES.villaDetail(), element: withSuspense(<VillaDetailPage />) },
       { path: ROUTES.experiences, element: withSuspense(<ExperiencesPage />) },
       { path: ROUTES.membership, element: withSuspense(<RequestMembershipPage />) },
+      { path: ROUTES.membershipCheckout, element: withSuspense(<MembershipCheckoutPage />) },
+      { path: ROUTES.about, element: withSuspense(<AboutPage />) },
+      { path: ROUTES.contact, element: withSuspense(<ContactPage />) },
+      { path: ROUTES.journal, element: withSuspense(<JournalPage />) },
+      { path: ROUTES.destinations, element: withSuspense(<DestinationsPage />) },
       { path: ROUTES.login, element: withSuspense(<LoginPage />) },
       { path: ROUTES.register, element: withSuspense(<RegisterPage />) },
       { path: ROUTES.guest.profile, element: withSuspense(<GuestProfilePage />) },

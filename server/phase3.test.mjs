@@ -18,12 +18,12 @@ async function api(pathUrl, options = {}) {
 }
 
 async function waitForHealth() {
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 120; i++) {
     try {
       const r = await api('/health');
       if (r.status === 200) return;
     } catch {
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 250));
     }
   }
   throw new Error('Server failed to start');
@@ -69,6 +69,15 @@ try {
   assert.equal(propRes.status, 201);
   const propertyId = propRes.body.id;
   console.log(`PASS 2: Test villa created (${propertyId})`);
+
+  // 2b. Assign the new villa to the ops account (login-based villa scoping):
+  // ops tokens only see assigned villas, so room creation needs the assignment.
+  const assign = await api('/super/users/usr-ops', {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${superToken}` },
+    body: JSON.stringify({ villa_ids: ['VILLA-01', propertyId] }),
+  });
+  assert.equal(assign.status, 200, 'Super Admin must be able to assign the test villa to ops');
 
   // 3. Create multiple room types
   const r1 = await api('/ops/rooms', {

@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS Properties (
   bedrooms INTEGER NOT NULL,
   max_guests INTEGER NOT NULL,
   nightly_rate_gbp REAL NOT NULL,
+  cleaning_fee_gbp REAL NOT NULL DEFAULT 340,
+  minimum_nights INTEGER NOT NULL DEFAULT 2,
   status TEXT NOT NULL DEFAULT 'Available' CHECK (status IN ('Available', 'Occupied', 'Maintenance', 'Blocked')),
   thumbnail TEXT,
   description TEXT,
@@ -253,6 +255,13 @@ CREATE TABLE IF NOT EXISTS Reservations (
   check_in_time TEXT,
   check_out_time TEXT,
   guests_count INTEGER NOT NULL,
+  adults_count INTEGER,
+  children_count INTEGER,
+  special_requests TEXT,
+  discount_pct REAL NOT NULL DEFAULT 0,
+  discount_amount_gbp REAL NOT NULL DEFAULT 0,
+  cleaning_fee_gbp REAL NOT NULL DEFAULT 0,
+  concierge_fee_gbp REAL NOT NULL DEFAULT 0,
   total_gbp REAL NOT NULL,
   paid_gbp REAL NOT NULL DEFAULT 0,
   source TEXT NOT NULL DEFAULT 'Direct' CHECK (source IN ('Direct', 'OTA')),
@@ -327,6 +336,62 @@ CREATE TABLE IF NOT EXISTS PurchaseOrders (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS Memberships (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES Users(id),
+  email TEXT NOT NULL,
+  tier TEXT NOT NULL CHECK (tier IN ('Seasonal Retreat', 'Private Estate', 'Founding Member')),
+  annual_fee_gbp REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Pending Review' CHECK (status IN ('Pending Review', 'Active', 'Expired', 'Cancelled', 'Inactive')),
+  preferred_region TEXT,
+  annual_credit_total_gbp REAL NOT NULL DEFAULT 0,
+  annual_credit_remaining_gbp REAL NOT NULL DEFAULT 0,
+  starts_at TEXT,
+  expires_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS MembershipCreditLedger (
+  id TEXT PRIMARY KEY,
+  membership_id TEXT NOT NULL REFERENCES Memberships(id) ON DELETE CASCADE,
+  reservation_id TEXT,
+  entry_type TEXT,
+  amount_gbp REAL NOT NULL DEFAULT 0,
+  description TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS MembershipBenefitFulfilments (
+  id TEXT PRIMARY KEY,
+  membership_id TEXT NOT NULL REFERENCES Memberships(id) ON DELETE CASCADE,
+  reservation_id TEXT,
+  property_id TEXT REFERENCES Properties(id),
+  guest_email TEXT,
+  benefit_key TEXT,
+  benefit_label TEXT,
+  team TEXT,
+  status TEXT,
+  notes TEXT,
+  scheduled_for TEXT,
+  updated_by TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS MembershipPayments (
+  id TEXT PRIMARY KEY,
+  membership_id TEXT NOT NULL REFERENCES Memberships(id) ON DELETE CASCADE,
+  guest_email TEXT NOT NULL,
+  amount_gbp REAL NOT NULL,
+  card_brand TEXT,
+  card_last4 TEXT,
+  status TEXT NOT NULL DEFAULT 'Paid' CHECK (status IN ('Paid', 'Failed', 'Pending')),
+  paid_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_memberships_email ON Memberships(email);
+CREATE INDEX IF NOT EXISTS idx_membership_payments_membership ON MembershipPayments(membership_id);
 CREATE INDEX IF NOT EXISTS idx_rooms_property ON Rooms(property_id);
 CREATE INDEX IF NOT EXISTS idx_stock_location ON InventoryStock(location_id);
 CREATE INDEX IF NOT EXISTS idx_alerts_status_priority ON Alerts(status, priority);

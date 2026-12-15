@@ -22,9 +22,6 @@ export function VillaCard({ villa }: VillaCardProps) {
         />
         <div className="absolute top-4 left-4 flex flex-wrap gap-2">
           <Badge tone="charcoal">{villa.region}</Badge>
-          {villa.moodBoard && (
-            <Badge tone="gold">{villa.moodBoard.country} · {villa.moodBoard.style}</Badge>
-          )}
         </div>
       </Link>
 

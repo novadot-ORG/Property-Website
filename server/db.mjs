@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { seedOperationsMaster } from './seedOperationsMaster.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DB_PATH = path.join(__dirname, 'aureva.db');
+const DB_PATH = process.env.AUREVA_DB_PATH || path.join(__dirname, 'aureva.db');
 const SCHEMA_PATH = path.join(__dirname, 'schema.sql');
 
 export const db = new DatabaseSync(DB_PATH);
@@ -88,6 +88,43 @@ export function initDatabase() {
   if (!purchaseOrderColumns.includes('property_id')) {
     db.exec('ALTER TABLE PurchaseOrders ADD COLUMN property_id TEXT REFERENCES Properties(id)');
   }
+  const propertyColumns = db.prepare('PRAGMA table_info(Properties)').all().map((c) => c.name);
+  const propertyPricingJustAdded = !propertyColumns.includes('cleaning_fee_gbp');
+  if (!propertyColumns.includes('cleaning_fee_gbp')) {
+    db.exec('ALTER TABLE Properties ADD COLUMN cleaning_fee_gbp REAL NOT NULL DEFAULT 340');
+  }
+  if (!propertyColumns.includes('minimum_nights')) {
+    db.exec('ALTER TABLE Properties ADD COLUMN minimum_nights INTEGER NOT NULL DEFAULT 2');
+  }
+  if (propertyPricingJustAdded) {
+    // One-time backfill from the public villa catalogue (cleaning fee per villa).
+    const cleaningFeeByPropertyId = {
+      'VILLA-01': 380, 'VILLA-02': 340, 'VILLA-03': 420, 'VILLA-04': 290,
+      'VILLA-05': 350, 'VILLA-06': 390, 'VILLA-07': 320, 'VILLA-08': 360,
+      'VILLA-09': 280, 'VILLA-10': 300, 'VILLA-11': 330, 'VILLA-12': 390,
+      'VILLA-13': 350, 'VILLA-14': 310, 'VILLA-15': 340, 'VILLA-16': 320,
+      'VILLA-17': 310, 'VILLA-19': 320,
+    };
+    const updateFee = db.prepare('UPDATE Properties SET cleaning_fee_gbp = ? WHERE id = ?');
+    for (const [propertyId, fee] of Object.entries(cleaningFeeByPropertyId)) {
+      updateFee.run(fee, propertyId);
+    }
+  }
+  if (!reservationColumns.includes('special_requests')) {
+    db.exec('ALTER TABLE Reservations ADD COLUMN special_requests TEXT');
+  }
+  if (!reservationColumns.includes('discount_pct')) {
+    db.exec('ALTER TABLE Reservations ADD COLUMN discount_pct REAL NOT NULL DEFAULT 0');
+  }
+  if (!reservationColumns.includes('discount_amount_gbp')) {
+    db.exec('ALTER TABLE Reservations ADD COLUMN discount_amount_gbp REAL NOT NULL DEFAULT 0');
+  }
+  if (!reservationColumns.includes('cleaning_fee_gbp')) {
+    db.exec('ALTER TABLE Reservations ADD COLUMN cleaning_fee_gbp REAL NOT NULL DEFAULT 0');
+  }
+  if (!reservationColumns.includes('concierge_fee_gbp')) {
+    db.exec('ALTER TABLE Reservations ADD COLUMN concierge_fee_gbp REAL NOT NULL DEFAULT 0');
+  }
 
   // Ensure 9 Operations Manager logins (2 villas per login across all 18 villas) exist.
   const opsManagers = [
@@ -105,37 +142,19 @@ export function initDatabase() {
     'INSERT OR IGNORE INTO Users (id, email, password_hash, full_name, department, is_active) VALUES (?, ?, ?, ?, ?, 1)'
   );
   const insertOpsRole = db.prepare('INSERT OR IGNORE INTO UserRoles (user_id, role_id) VALUES (?, ?)');
+  // Fresh databases seed Roles further below; ensure the ops role exists first.
+  db.prepare(
+    "INSERT OR IGNORE INTO Roles (id, name, scope, description) VALUES ('role-ops-mgr', 'Operations Manager', 'operations', 'Full villa operations oversight')"
+  ).run();
   const opsHash = hashPassword('Operations123!');
   for (const [id, email, name] of opsManagers) {
     insertOpsUser.run(id, email, opsHash, name, 'Operations');
     insertOpsRole.run(id, 'role-ops-mgr');
   }
 
-  // Login-based villa assignment defaults (Super Admin can reassign anyone in
-  // Users & Permissions). Applies only where no assignment exists yet; on a
-  // fresh database the seed inserts below set these directly.
-  const defaultVillaByUserId = {
-    'usr-ops': 'VILLA-01',
-    'usr-inv': 'VILLA-11',
-    'usr-hk': 'VILLA-01',
-    'usr-tech': 'VILLA-02',
-    'usr-ops-1': 'VILLA-01',
-    'usr-ops-2': 'VILLA-02',
-    'usr-ops-3': 'VILLA-03',
-    'usr-ops-4': 'VILLA-04',
-    'usr-ops-5': 'VILLA-05',
-    'usr-ops-6': 'VILLA-06',
-    'usr-ops-7': 'VILLA-07',
-    'usr-ops-8': 'VILLA-08',
-    'usr-ops-9': 'VILLA-09',
-  };
-  for (const [userId, villaId] of Object.entries(defaultVillaByUserId)) {
-    if (db.prepare('SELECT id FROM Properties WHERE id = ?').get(villaId)) {
-      db.prepare('UPDATE Users SET villa_id = ? WHERE id = ? AND villa_id IS NULL').run(villaId, userId);
-    }
-  }
-
   // Ensure realistic unique sample operational data for Bibury Mill House (VILLA-07).
+  // Guarded: on a fresh database the property rows are seeded further below.
+  if (db.prepare("SELECT id FROM Properties WHERE id = 'VILLA-07'").get()) {
   db.prepare(
     `INSERT OR IGNORE INTO Rooms (id, property_id, name, room_type, max_occupancy, cleaning_status, inventory_status, maintenance_status, next_guest_arrival, last_inspection)
      VALUES ('ROOM-07-01', 'VILLA-07', 'Riverfront Master Suite', 'Master Suite', 2, 'Cleaning Started', 'Healthy', 'Healthy', '2026-12-16', '2026-12-14')`
@@ -148,12 +167,15 @@ export function initDatabase() {
     `INSERT OR IGNORE INTO Alerts (id, property_id, room_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
      VALUES ('ALT-V7-01', 'VILLA-07', 'ROOM-07-01', 'Maintenance', 'v7-cedar-tub', 'Cedar Hot Tub heater temperature check due before arrival', 'Inspection Due', 'MEDIUM', 'usr-ops-4', 'Open', '2026-12-16')`
   ).run();
+  }
   if (!housekeepingColumns.includes('inspection_notes')) {
     db.exec('ALTER TABLE HousekeepingTasks ADD COLUMN inspection_notes TEXT');
   }
 
-  const existingRoles = db.prepare('SELECT COUNT(*) as c FROM Roles').get();
-  if (existingRoles.c > 0) return;
+  // Seed the base roles/admins/villas only when the usr-super account is absent
+  // (the ops-manager role inserted above must not trip this guard on fresh DBs).
+  const existingSeedAdmin = db.prepare("SELECT id FROM Users WHERE id = 'usr-super'").get();
+  if (existingSeedAdmin) return;
 
   withTransaction(() => {
     const roles = [
@@ -172,7 +194,7 @@ export function initDatabase() {
       ['role-res-admin', 'Reservation Administrator', 'super', 'Bookings, calendar & guest CRM'],
     ];
     const insertRole = db.prepare(
-      'INSERT INTO Roles (id, name, scope, description) VALUES (?, ?, ?, ?)'
+      'INSERT OR IGNORE INTO Roles (id, name, scope, description) VALUES (?, ?, ?, ?)'
     );
     for (const r of roles) insertRole.run(...r);
 
@@ -186,7 +208,9 @@ export function initDatabase() {
     const insertUser = db.prepare(
       'INSERT INTO Users (id, email, password_hash, full_name, department, is_active, villa_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
-    for (const u of users) insertUser.run(...u);
+    // villa_id is assigned after the villas below are inserted (circular FK:
+    // properties.manager_id references these users).
+    for (const u of users) insertUser.run(u[0], u[1], u[2], u[3], u[4], u[5], null);
 
     const userRoles = [
       ['usr-ops', 'role-ops-mgr'],
@@ -223,6 +247,9 @@ export function initDatabase() {
     );
     for (const v of villas) {
       insertProp.run(v[0], v[1], v[2], v[3], v[4], v[5], 'usr-ops', v[6], v[7], v[8], v[9]);
+    }
+    for (const u of users) {
+      if (u[6]) db.prepare('UPDATE Users SET villa_id = ? WHERE id = ?').run(u[6], u[0]);
     }
 
     // Rooms for Ashbourne Manor & key properties
@@ -308,6 +335,34 @@ export function initDatabase() {
     );
   });
 
+
+  // Login-based villa assignment defaults (Super Admin can reassign anyone in
+  // Users & Permissions). Runs after the seed block above so the seeded demo
+  // logins exist; sets both Users.villa_id and the UserVillaAssignments join
+  // used by the ops authorization guard. No-op where assignments already exist.
+  const defaultVillaByUserId = {
+    'usr-ops': 'VILLA-01',
+    'usr-inv': 'VILLA-11',
+    'usr-hk': 'VILLA-01',
+    'usr-tech': 'VILLA-02',
+    'usr-ops-1': 'VILLA-01',
+    'usr-ops-2': 'VILLA-03',
+    'usr-ops-3': 'VILLA-05',
+    'usr-ops-4': 'VILLA-07',
+    'usr-ops-5': 'VILLA-09',
+    'usr-ops-6': 'VILLA-11',
+    'usr-ops-7': 'VILLA-13',
+    'usr-ops-8': 'VILLA-15',
+    'usr-ops-9': 'VILLA-17',
+  };
+  for (const [userId, villaId] of Object.entries(defaultVillaByUserId)) {
+    const propertyExists = db.prepare('SELECT id FROM Properties WHERE id = ?').get(villaId);
+    const userExists = db.prepare('SELECT id FROM Users WHERE id = ?').get(userId);
+    if (propertyExists && userExists) {
+      db.prepare('UPDATE Users SET villa_id = ? WHERE id = ? AND villa_id IS NULL').run(villaId, userId);
+      db.prepare('INSERT OR IGNORE INTO UserVillaAssignments (user_id, villa_id) VALUES (?, ?)').run(userId, villaId);
+    }
+  }
 
   seedOperationsMaster(db, hashPassword);
 }

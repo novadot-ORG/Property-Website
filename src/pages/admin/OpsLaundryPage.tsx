@@ -148,7 +148,7 @@ export function OpsLaundryPage() {
         quantity,
         stage: draft.stage,
       });
-      setDraft({ property_id: '', item_id: '', quantity: '1', stage: 'Dirty' });
+      setDraft({ property_id: '', item_id: '', clothes_type: '', quantity: '1', given_time: '', expected_time: '', stage: 'Dirty' });
       setAddError(null);
       setShowAddRecord(false);
       await loadData();

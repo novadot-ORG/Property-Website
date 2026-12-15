@@ -833,6 +833,7 @@ export function OpsInventoryPage() {
                   <label className={fieldLabelClass}>
                     Expected Date
                     <DateInput
+                      id="po-expected-date"
                       value={poDraft.expected_date}
                       onChange={(iso) => setPoDraft((d) => ({ ...d, expected_date: iso }))}
                       className={fieldInputClass}

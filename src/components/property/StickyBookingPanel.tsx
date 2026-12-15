@@ -11,11 +11,18 @@ import { TimeInput } from '@/components/ui/TimeInput';
 import {
   clearGuestSession,
   createGuestBooking,
+  getBookingQuote,
+  getGuestMembership,
   getGuestSession,
   getPublicAvailability,
   isGuestSignedIn,
   type BookedRange,
 } from '@/services/api/auth.api';
+import {
+  computeBookingPricingLocal,
+  type BookingPricing,
+  type MembershipTierId,
+} from '@/constants/membership';
 
 interface PendingBooking {
   villaId: string;
@@ -65,6 +72,15 @@ function minusOneDayIso(iso: string): string {
   return `${date.getFullYear()}-${mm}-${dd}`;
 }
 
+function addDaysIso(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const date = new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1);
+  date.setDate(date.getDate() + days);
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${mm}-${dd}`;
+}
+
 function clearPendingBooking() {
   try {
     sessionStorage.removeItem(PENDING_BOOKING_KEY);
@@ -91,12 +107,16 @@ export function StickyBookingPanel({
   const todayIso = todayIsoLocal();
   const [checkIn, setCheckIn] = useState(initialCheckIn || pendingBooking?.checkIn || '');
   const [checkOut, setCheckOut] = useState(initialCheckOut || pendingBooking?.checkOut || '');
-  const [checkInTime, setCheckInTime] = useState(pendingBooking?.checkInTime || '');
-  const [checkOutTime, setCheckOutTime] = useState(pendingBooking?.checkOutTime || '');
+  const [checkInTime, setCheckInTime] = useState(pendingBooking?.checkInTime || '15:00');
+  const [checkOutTime, setCheckOutTime] = useState(pendingBooking?.checkOutTime || '11:00');
   const [adults, setAdults] = useState(pendingBooking?.adults || 2);
   const [children, setChildren] = useState(pendingBooking?.children ?? 0);
   const [specialRequests, setSpecialRequests] = useState(pendingBooking?.specialRequests ?? '');
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
+  const [submittedPricing, setSubmittedPricing] = useState<BookingPricing | null>(null);
+  const [submittedStatus, setSubmittedStatus] = useState<string>('Confirmed');
+  const [membershipTierId, setMembershipTierId] = useState<MembershipTierId | null>(null);
+  const [serverPricing, setServerPricing] = useState<BookingPricing | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
@@ -116,6 +136,64 @@ export function StickyBookingPanel({
     };
   }, [villa.id]);
 
+  // Live membership tier (drives the real-time offer in the panel).
+  useEffect(() => {
+    const loadMembership = () => {
+      const session = getGuestSession();
+      if (!session) {
+        setMembershipTierId(null);
+        return;
+      }
+      getGuestMembership(session.token)
+        .then((res) =>
+          setMembershipTierId(res.membership?.status === 'Active' ? res.membership.tierId : null)
+        )
+        .catch(() => setMembershipTierId(null));
+    };
+    loadMembership();
+    window.addEventListener('aureva-guest-session-changed', loadMembership);
+    return () => window.removeEventListener('aureva-guest-session-changed', loadMembership);
+  }, []);
+
+  // Authoritative server quote, refreshed live as dates/membership change.
+  useEffect(() => {
+    if (!checkIn || !checkOut) {
+      setServerPricing(null);
+      return;
+    }
+    const diff = differenceInCalendarDays(new Date(checkOut), new Date(checkIn));
+    if (diff <= 0) {
+      setServerPricing(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      getBookingQuote(getGuestSession()?.token ?? null, {
+        property_id: villa.id,
+        check_in: checkIn,
+        check_out: checkOut,
+      })
+        .then((pricing) => {
+          if (!cancelled) setServerPricing(pricing);
+        })
+        .catch(() => {
+          if (!cancelled) setServerPricing(null);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [checkIn, checkOut, villa.id, membershipTierId]);
+
+  const handleCheckInChange = (iso: string) => {
+    setCheckIn(iso);
+    if (iso && checkOut) {
+      const minCheckOut = addDaysIso(iso, villa.minimumNights);
+      if (checkOut < minCheckOut) setCheckOut(minCheckOut);
+    }
+  };
+
   // Days that cannot be selected: every night of an existing stay (check-out day is free for the next guest).
   const disabledRanges = useMemo(
     () => bookedStays.map((b) => ({ from: b.check_in, to: minusOneDayIso(b.check_out) })),
@@ -134,12 +212,22 @@ export function StickyBookingPanel({
     return diff > 0 ? diff : 0;
   }, [checkIn, checkOut, villa.minimumNights]);
 
-  const accommodationTotal = nights * villa.nightlyRateGbp;
-  const discountPct = nights >= 10 ? 15 : nights >= 5 ? 10 : 3;
-  const discountAmount = Math.round(accommodationTotal * (discountPct / 100));
-  const conciergeFee = Math.round(accommodationTotal * 0.05);
-  const originalGrandTotal = accommodationTotal + villa.cleaningFeeGbp + conciergeFee;
-  const grandTotal = originalGrandTotal - discountAmount;
+  const localPricing = computeBookingPricingLocal({
+    nightlyRateGbp: villa.nightlyRateGbp,
+    cleaningFeeGbp: villa.cleaningFeeGbp,
+    minimumNights: villa.minimumNights,
+    maxGuests: villa.maxGuests,
+    nights,
+    tierId: membershipTierId,
+  });
+  const pricing =
+    serverPricing && serverPricing.nights === nights ? serverPricing : localPricing;
+  const accommodationTotal = pricing.accommodationGbp;
+  const discountPct = pricing.discountPct;
+  const discountAmount = pricing.discountAmountGbp;
+  const originalGrandTotal = accommodationTotal + pricing.cleaningFeeGbp;
+  const grandTotal = Math.max(0, originalGrandTotal - discountAmount);
+  const minCheckOutIso = checkIn ? addDaysIso(checkIn, villa.minimumNights) : todayIso;
 
   const handleCopyRef = async () => {
     if (!submittedRef) return;
@@ -200,8 +288,13 @@ export function StickyBookingPanel({
         guests_count: adults + children,
         adults_count: adults,
         children_count: children,
+        special_requests: specialRequests.trim() || undefined,
       });
       clearPendingBooking();
+      setSubmittedPricing(created.pricing ?? null);
+      setSubmittedStatus(created.status || 'Confirmed');
+      if (created.check_in_time) setCheckInTime(created.check_in_time);
+      if (created.check_out_time) setCheckOutTime(created.check_out_time);
       setSubmittedRef(created.id);
     } catch (err) {
       const status = (err as { status?: number } | null)?.status;
@@ -239,7 +332,7 @@ export function StickyBookingPanel({
       <div className="flex items-baseline justify-between border-b border-[#E7E3DA] pb-3">
         <div>
           <span className="font-sans text-2xl font-semibold text-[#171916]">
-            {formatCurrencyGbp(villa.nightlyRateGbp)}
+            {formatCurrencyGbp(pricing.nightlyRateGbp)}
           </span>
           <span className="ml-1 text-xs text-[#858B78]">/ night</span>
         </div>
@@ -259,7 +352,7 @@ export function StickyBookingPanel({
               <p className="truncate text-xs text-emerald-800">Your stay at {villa.name} is booked.</p>
             </div>
             <span className="shrink-0 rounded-full border border-emerald-300 bg-white px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-emerald-800">
-              Confirmed
+              {submittedStatus}
             </span>
           </div>
 
@@ -288,8 +381,16 @@ export function StickyBookingPanel({
               { label: 'Check-in', value: checkIn.split('-').reverse().join('/') },
               { label: 'Check-out', value: checkOut.split('-').reverse().join('/') },
               { label: 'Nights', value: `${nights} night(s)` },
-              { label: 'Check-in Time', value: checkInTime },
-              { label: 'Check-out Time', value: checkOutTime },
+              { label: 'Check-in Time', value: checkInTime || '15:00' },
+              { label: 'Check-out Time', value: checkOutTime || '11:00' },
+              ...((submittedPricing?.discountAmountGbp ?? 0) > 0
+                ? [
+                    {
+                      label: 'Offer Applied',
+                      value: `${submittedPricing!.discountLabel} (−${formatCurrencyGbp(submittedPricing!.discountAmountGbp)})`,
+                    },
+                  ]
+                : []),
               {
                 label: 'Guests',
                 value: `${adults} Adult(s)${children > 0 ? ` · ${children} Child(ren)` : ''}`,
@@ -303,7 +404,7 @@ export function StickyBookingPanel({
             <div className="flex items-baseline justify-between gap-3 border-t border-[#E7E3DA] pt-2">
               <dt className="text-[11px] uppercase tracking-wider text-[#5B4632]">Estimated Total</dt>
               <dd className="font-sans text-base font-semibold text-[#171916]">
-                {formatCurrencyGbp(grandTotal)}
+                {formatCurrencyGbp(submittedPricing?.totalGbp ?? grandTotal)}
               </dd>
             </div>
           </dl>
@@ -319,7 +420,15 @@ export function StickyBookingPanel({
             >
               View My Bookings
             </Link>
-            <Button variant="outline" size="sm" className="w-full" onClick={() => setSubmittedRef(null)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => {
+                setSubmittedRef(null);
+                setSubmittedPricing(null);
+              }}
+            >
               Adjust Dates
             </Button>
           </div>
@@ -338,7 +447,7 @@ export function StickyBookingPanel({
                 id="booking-checkin"
                 value={checkIn}
                 min={todayIso}
-                onChange={setCheckIn}
+                onChange={handleCheckInChange}
                 disabledRanges={disabledRanges}
                 className="bg-[#FAF6EE]/40 py-2"
               />
@@ -353,7 +462,7 @@ export function StickyBookingPanel({
               <DateInput
                 id="booking-checkout"
                 value={checkOut}
-                min={checkIn && checkIn > todayIso ? checkIn : todayIso}
+                min={minCheckOutIso > todayIso ? minCheckOutIso : todayIso}
                 disabledRanges={disabledRanges}
                 onChange={setCheckOut}
                 className="bg-[#FAF6EE]/40 py-2"
@@ -475,49 +584,73 @@ export function StickyBookingPanel({
             </p>
           )}
 
-          <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-[#FFF6D6] to-[#FDE8B4] px-3.5 py-2.5 text-[#241B13] shadow-xs">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A5A17]">Stay Offers</p>
-            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs font-medium sm:text-sm">
-              <span>
-                5 nights <strong className="font-bold text-[#9A5A17]">10% OFF</strong>
-              </span>
-              <span>
-                10 nights <strong className="font-bold text-[#9A5A17]">15% OFF</strong>
-              </span>
+          {membershipTierId ? (
+            <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-[#FFF6D6] to-[#FDE8B4] px-3.5 py-2.5 text-[#241B13] shadow-xs">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A5A17]">
+                {membershipTierId} Member Offers
+              </p>
+              <div className="mt-1 space-y-0.5 text-xs font-medium sm:text-sm">
+                {membershipTierId === 'Seasonal Retreat' && (
+                  <p>
+                    <strong className="font-bold text-[#9A5A17]">5% OFF</strong> member savings on every stay
+                  </p>
+                )}
+                {membershipTierId === 'Private Estate' && (
+                  <>
+                    <p>
+                      Under 5 nights <strong className="font-bold text-[#9A5A17]">5% OFF</strong>
+                    </p>
+                    <p>
+                      5+ nights <strong className="font-bold text-[#9A5A17]">10% OFF</strong>
+                    </p>
+                  </>
+                )}
+                {membershipTierId === 'Founding Member' && (
+                  <>
+                    <p>
+                      Under 5 nights <strong className="font-bold text-[#9A5A17]">5% OFF</strong> · 5–9 nights{' '}
+                      <strong className="font-bold text-[#9A5A17]">10% OFF</strong>
+                    </p>
+                    <p>
+                      10+ nights <strong className="font-bold text-[#9A5A17]">15% OFF</strong>
+                    </p>
+                  </>
+                )}
+                <p className="text-[11px] font-normal text-[#5B4632]">
+                  One offer applies per booking — never stacked.
+                </p>
+              </div>
             </div>
-          </div>
+          ) : (
+            <p className="text-xs text-[#5B4632]">
+              Members save 5%–15% (one offer, never stacked).{' '}
+              <Link to={ROUTES.membership} className="font-medium text-[#171916] underline">
+                Explore Membership
+              </Link>
+            </p>
+          )}
 
           {nights > 0 && (
             <div className="space-y-1.5 border-t border-[#E7E3DA] pt-3 text-sm text-[#343832]">
-              <div className="flex justify-between">
+              <div className="flex items-baseline justify-between gap-3">
                 <span>
-                  {formatCurrencyGbp(villa.nightlyRateGbp)} × {nights} nights
+                  {formatCurrencyGbp(pricing.nightlyRateGbp)} × {nights} nights
                 </span>
-                <span>{formatCurrencyGbp(accommodationTotal)}</span>
+                <span className="shrink-0 whitespace-nowrap tabular-nums">{formatCurrencyGbp(accommodationTotal)}</span>
               </div>
               {discountPct > 0 && (
-                <div className="flex justify-between text-emerald-800">
-                  <span>
-                    {nights >= 10
-                      ? '10+ nights stay discount (15%)'
-                      : nights >= 5
-                        ? '5+ nights stay discount (10%)'
-                        : 'Direct booking savings (3%)'}
-                  </span>
-                  <span>−{formatCurrencyGbp(discountAmount)}</span>
+                <div className="flex items-baseline justify-between gap-3 font-medium text-emerald-800">
+                  <span className="min-w-0">{pricing.discountLabel}</span>
+                  <span className="shrink-0 whitespace-nowrap tabular-nums">−{formatCurrencyGbp(discountAmount)}</span>
                 </div>
               )}
-              <div className="flex justify-between">
+              <div className="flex items-baseline justify-between gap-3">
                 <span>Estate preparation &amp; linen</span>
-                <span>{formatCurrencyGbp(villa.cleaningFeeGbp)}</span>
+                <span className="shrink-0 whitespace-nowrap tabular-nums">{formatCurrencyGbp(pricing.cleaningFeeGbp)}</span>
               </div>
-              <div className="flex justify-between">
-                <span>Private concierge service (5%)</span>
-                <span>{formatCurrencyGbp(conciergeFee)}</span>
-              </div>
-              <div className="flex items-baseline justify-between border-t border-[#E7E3DA] pt-2 font-medium text-[#171916]">
+              <div className="flex items-baseline justify-between gap-3 border-t border-[#E7E3DA] pt-2 font-medium text-[#171916]">
                 <span>Estimated Total</span>
-                <span className="font-sans text-xl font-semibold">
+                <span className="shrink-0 whitespace-nowrap font-sans text-xl font-semibold tabular-nums">
                   {discountPct > 0 && (
                     <span className="mr-2 text-sm font-normal text-[#77644F] line-through">
                       {formatCurrencyGbp(originalGrandTotal)}

@@ -103,7 +103,7 @@ export function OpsHousekeepingPage() {
       if (aDone !== bDone) return aDone - bDone;
       return (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999');
     });
-  }, [tasks, search, statusFilter]);
+  }, [tasks, search, statusFilter, villaName]);
 
 
   const handlePatch = async (task: OpsHousekeepingTask, payload: { status?: string; checklist_completed?: boolean }) => {

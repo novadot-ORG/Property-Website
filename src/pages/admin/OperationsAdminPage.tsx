@@ -516,17 +516,22 @@ export function OperationsAdminPage() {
         )}
 
         {tab === 'my-villa' && <Navigate to="/admin/operations/dashboard" replace />}
+        {/* eslint-disable-next-line no-constant-binary-expression */}
         {false && tab === 'my-villa' && (() => {
-          const assignedIdsForUser =
-            !user?.roles.some((r) => r.scope === 'super') && user
-              ? user.assignedVillas?.length
-                ? user.assignedVillas.map((v) => v.id)
-                : user.villa_ids?.length
-                  ? user.villa_ids
-                  : user.villa_id
-                    ? [user.villa_id]
-                    : []
-              : [];
+          if (!user) return null;
+          const currentUser = user!;
+          const assignedVillas = currentUser.assignedVillas ?? [];
+          const accountVillaIds = currentUser.villa_ids ?? [];
+          const primaryVillaId = currentUser.villa_id;
+          const assignedIdsForUser: string[] = currentUser.roles.some((r) => r.scope === 'super')
+            ? []
+            : assignedVillas.length
+              ? assignedVillas.map((v) => v.id)
+              : accountVillaIds.length
+                ? accountVillaIds
+                : primaryVillaId
+                  ? [primaryVillaId!]
+                  : [];
           const storedVillaId = (() => {
             try {
               return localStorage.getItem(ACTIVE_VILLA_STORAGE_KEY);
@@ -534,13 +539,16 @@ export function OperationsAdminPage() {
               return null;
             }
           })();
-          const effectiveVillaId = assignedIdsForUser.length
-            ? assignedIdsForUser.includes(selectedVillaId)
-              ? selectedVillaId
-              : storedVillaId && assignedIdsForUser.includes(storedVillaId)
-                ? storedVillaId
-                : assignedIdsForUser[0]
-            : selectedVillaId;
+          let effectiveVillaId = selectedVillaId;
+          if (assignedIdsForUser.length) {
+            if (assignedIdsForUser.includes(selectedVillaId)) {
+              effectiveVillaId = selectedVillaId;
+            } else if (storedVillaId && assignedIdsForUser.includes(storedVillaId!)) {
+              effectiveVillaId = storedVillaId!;
+            } else {
+              effectiveVillaId = assignedIdsForUser[0]!;
+            }
+          }
           const availableVillas = effectiveVillaId
             ? villaProfile.assignedVillas.filter((v) => v.id === effectiveVillaId)
             : villaProfile.assignedVillas;

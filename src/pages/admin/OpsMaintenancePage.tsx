@@ -345,6 +345,7 @@ export function OpsMaintenancePage() {
               <label className={fieldLabelClass}>
                 Due Date
                 <DateInput
+                  id="maintenance-due-date"
                   value={draft.due_date}
                   onChange={(iso) => setDraft((d) => ({ ...d, due_date: iso }))}
                   className={fieldInputClass}

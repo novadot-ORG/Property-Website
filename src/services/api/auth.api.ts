@@ -1,5 +1,12 @@
 import { apiClient } from './client';
 import type { AuthResponse, LoginPayload, RegisterPayload } from '@/types/auth';
+import type {
+  ApiMembershipRow,
+  BookingPricing,
+  GuestMembershipRecord,
+  MembershipTierId,
+} from '@/constants/membership';
+import { membershipFromApi } from '@/constants/membership';
 
 /** Shape returned by the AUREVA server login endpoint (`/api/auth/login`). */
 export interface GuestSessionUser {
@@ -80,6 +87,7 @@ export interface GuestProfileResponse {
     preferences: string | null;
     created_at: string;
   } | null;
+  membership?: ApiMembershipRow | null;
   stats: {
     totalBookings: number;
     activeBookings: number;
@@ -97,6 +105,11 @@ export interface GuestBooking {
   check_in_time?: string | null;
   check_out_time?: string | null;
   guests_count: number;
+  adults_count?: number | null;
+  children_count?: number | null;
+  special_requests?: string | null;
+  discount_pct?: number | null;
+  discount_amount_gbp?: number | null;
   total_gbp: number;
   paid_gbp?: number;
   source: string;
@@ -212,6 +225,15 @@ export async function getGuestBookings(token: string): Promise<{ bookings: Guest
   return response.data;
 }
 
+export interface CreateGuestBookingResponse {
+  ok: true;
+  id: string;
+  status: string;
+  check_in_time?: string;
+  check_out_time?: string;
+  pricing?: BookingPricing;
+}
+
 export async function createGuestBooking(
   token: string,
   payload: {
@@ -223,10 +245,60 @@ export async function createGuestBooking(
     guests_count: number;
     adults_count?: number;
     children_count?: number;
+    special_requests?: string;
   }
-): Promise<{ ok: true; id: string }> {
-  const response = await apiClient.post<{ ok: true; id: string }>('/guest/bookings', payload, guestHeaders(token));
+): Promise<CreateGuestBookingResponse> {
+  const response = await apiClient.post<CreateGuestBookingResponse>('/guest/bookings', payload, guestHeaders(token));
   return response.data;
+}
+
+/** Authoritative live quote from the server (optional token for member pricing). */
+export async function getBookingQuote(
+  token: string | null,
+  payload: { property_id: string; check_in: string; check_out: string }
+): Promise<BookingPricing> {
+  const response = await apiClient.post<{ ok: true; property_id: string; pricing: BookingPricing }>(
+    '/public/quote',
+    payload,
+    token ? guestHeaders(token) : undefined
+  );
+  return response.data.pricing;
+}
+
+export interface GuestMembershipResult {
+  membership: GuestMembershipRecord | null;
+  payments: Array<{
+    id: string;
+    amount_gbp: number;
+    card_brand: string | null;
+    card_last4: string | null;
+    status: string;
+    paid_at: string;
+  }>;
+}
+
+export async function getGuestMembership(token: string): Promise<GuestMembershipResult> {
+  const response = await apiClient.get<{
+    membership: ApiMembershipRow | null;
+    payments: GuestMembershipResult['payments'];
+  }>('/guest/membership', guestHeaders(token));
+  return { membership: membershipFromApi(response.data.membership), payments: response.data.payments ?? [] };
+}
+
+export async function checkoutGuestMembership(
+  token: string,
+  payload: { tierId: MembershipTierId; cardLast4: string; cardBrand: string }
+): Promise<GuestMembershipRecord> {
+  const response = await apiClient.post<{
+    ok: true;
+    membership: ApiMembershipRow;
+    payment: { id: string; amount_gbp: number; status: string; paid_at: string };
+  }>(
+    '/guest/membership/checkout',
+    { tier_id: payload.tierId, card_last4: payload.cardLast4, card_brand: payload.cardBrand },
+    guestHeaders(token)
+  );
+  return membershipFromApi(response.data.membership)!;
 }
 
 export const authApi = {

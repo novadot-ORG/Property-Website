@@ -103,6 +103,107 @@ function parseLocalDateTime(value) {
   return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4] || 0), Number(match[5] || 0));
 }
 
+// ---- Membership tiers & authoritative booking pricing ----
+// Single-offer rule (never stacked): non-members get the 2% direct saving only;
+// active members get their tier saving, which rises with stay length on the
+// higher plans. Mirrored in src/constants/membership.ts for the live panel.
+const MEMBERSHIP_TIERS_SERVER = {
+  'Seasonal Retreat': { annualFeeGbp: 1800, annualCreditGbp: 0 },
+  'Private Estate': { annualFeeGbp: 4500, annualCreditGbp: 1000 },
+  'Founding Member': { annualFeeGbp: 9500, annualCreditGbp: 3000 },
+};
+
+function discountForTier(tierId, nights) {
+  if (!tierId) {
+    return { discountPct: 2, discountLabel: 'Direct booking savings (2%)', kind: 'direct' };
+  }
+  if (tierId === 'Private Estate') {
+    return nights >= 5
+      ? { discountPct: 10, discountLabel: 'Member savings — Private Estate, 5+ nights (10%)', kind: 'member' }
+      : { discountPct: 5, discountLabel: 'Member savings — Private Estate (5%)', kind: 'member' };
+  }
+  if (tierId === 'Founding Member') {
+    if (nights >= 10) {
+      return { discountPct: 15, discountLabel: 'Member savings — Founding Member, 10+ nights (15%)', kind: 'member' };
+    }
+    if (nights >= 5) {
+      return { discountPct: 10, discountLabel: 'Member savings — Founding Member, 5+ nights (10%)', kind: 'member' };
+    }
+    return { discountPct: 5, discountLabel: 'Member savings — Founding Member (5%)', kind: 'member' };
+  }
+  return { discountPct: 5, discountLabel: 'Member savings — Seasonal Retreat (5%)', kind: 'member' };
+}
+
+function computeBookingPricing(property, nights, tierId) {
+  const nightlyRateGbp = Number(property.nightly_rate_gbp || 0);
+  const cleaningFeeGbp = Number(property.cleaning_fee_gbp ?? 340);
+  const accommodationGbp = nightlyRateGbp * nights;
+  const conciergeFeeGbp = 0;
+  const { discountPct, discountLabel, kind } = discountForTier(tierId, nights);
+  const discountAmountGbp = Math.round((accommodationGbp * discountPct) / 100);
+  const subtotalGbp = accommodationGbp + cleaningFeeGbp;
+  return {
+    nights,
+    nightlyRateGbp,
+    cleaningFeeGbp,
+    minimumNights: Number(property.minimum_nights ?? 2),
+    maxGuests: Number(property.max_guests || 0),
+    accommodationGbp,
+    conciergeFeeGbp,
+    discountPct,
+    discountLabel,
+    discountKind: kind,
+    discountAmountGbp,
+    subtotalGbp,
+    totalGbp: subtotalGbp - discountAmountGbp,
+    membershipTierId: tierId || null,
+  };
+}
+
+function expireStaleMembership(email) {
+  db.prepare(
+    `UPDATE Memberships SET status = 'Expired', updated_at = datetime('now')
+     WHERE email = ? AND status = 'Active' AND expires_at IS NOT NULL AND expires_at < datetime('now')`
+  ).run(email);
+}
+
+function activeMembershipTierId(email) {
+  if (!email) return null;
+  expireStaleMembership(email);
+  const row = db
+    .prepare(
+      `SELECT tier FROM Memberships
+       WHERE email = ? AND status = 'Active'
+       ORDER BY created_at DESC LIMIT 1`
+    )
+    .get(email);
+  return row?.tier ?? null;
+}
+
+// API shape for the frontend mapper: tier_id / period_start / period_end / reference(=id) / paid_at (from payments).
+const MEMBERSHIP_SELECT = `
+  SELECT m.id, m.id AS reference, m.user_id, m.email, m.tier AS tier_id, m.annual_fee_gbp,
+         m.status, m.preferred_region, m.annual_credit_total_gbp, m.annual_credit_remaining_gbp,
+         m.starts_at AS period_start, m.expires_at AS period_end, m.created_at,
+         (SELECT mp.paid_at FROM MembershipPayments mp
+          WHERE mp.membership_id = m.id AND mp.status = 'Paid'
+          ORDER BY mp.paid_at DESC LIMIT 1) AS paid_at
+  FROM Memberships m`;
+
+function latestMembershipForEmail(email) {
+  if (!email) return null;
+  expireStaleMembership(email);
+  return (
+    db
+      .prepare(
+        `${MEMBERSHIP_SELECT}
+         WHERE m.email = ? AND m.status != 'Cancelled'
+         ORDER BY m.created_at DESC LIMIT 1`
+      )
+      .get(email) ?? null
+  );
+}
+
 // Lazily auto-assign scheduled housekeeping work once its start time arrives
 // (e.g. the post-checkout pack due 1 hour after the guest leaves).
 function activateDueHousekeepingTasks() {
@@ -383,10 +484,76 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { property_id: property.id, average, count: reviews.length, reviews });
     }
 
+    // Live price quote (optional auth: signed-in members get their tier saving)
+    if (pathname === '/api/public/quote' && req.method === 'POST') {
+      const { property_id, check_in, check_out } = await readBody(req);
+      if (!property_id || !check_in || !check_out) {
+        return sendJson(res, 400, { error: 'Property, check-in and check-out are required' });
+      }
+      const property = db.prepare('SELECT * FROM Properties WHERE UPPER(id) = UPPER(?)').get(property_id);
+      if (!property) return sendJson(res, 404, { error: 'Property not found' });
+      const nights = Math.round((new Date(check_out) - new Date(check_in)) / 86400000);
+      if (!Number.isFinite(nights) || nights < 1) {
+        return sendJson(res, 400, { error: 'Check-out must be after check-in' });
+      }
+      const quoteUser = authenticateRequest(req);
+      const tierId = quoteUser ? activeMembershipTierId(quoteUser.email) : null;
+      return sendJson(res, 200, { ok: true, property_id: property.id, pricing: computeBookingPricing(property, nights, tierId) });
+    }
+
     // Guest self-service (any signed-in user; always scoped to the token's email)
     if (pathname.startsWith('/api/guest/')) {
       const guestUser = authenticateRequest(req);
       if (!guestUser) return sendJson(res, 401, { error: 'Please sign in to continue' });
+
+      if (pathname === '/api/guest/membership' && req.method === 'GET') {
+        const membership = latestMembershipForEmail(guestUser.email);
+        const payments = membership
+          ? db
+              .prepare('SELECT * FROM MembershipPayments WHERE membership_id = ? ORDER BY paid_at DESC')
+              .all(membership.id)
+          : [];
+        return sendJson(res, 200, { membership, payments });
+      }
+
+      if (pathname === '/api/guest/membership/checkout' && req.method === 'POST') {
+        const { tier_id, card_last4, card_brand } = await readBody(req);
+        const tier = MEMBERSHIP_TIERS_SERVER[String(tier_id || '')];
+        if (!tier) return sendJson(res, 400, { error: 'Unknown membership tier' });
+        const cleanLast4 = String(card_last4 || '').replace(/\D/g, '').slice(-4);
+        if (cleanLast4.length !== 4) {
+          return sendJson(res, 400, { error: 'Card details are incomplete — please check the card number.' });
+        }
+        const cleanBrand = String(card_brand || 'Card').trim().slice(0, 32) || 'Card';
+        const fee = tier.annualFeeGbp;
+        const result = withTransaction(() => {
+          db.prepare(
+            `UPDATE Memberships SET status = 'Cancelled', expires_at = datetime('now'), updated_at = datetime('now')
+             WHERE email = ? AND status = 'Active'`
+          ).run(guestUser.email);
+          const membershipId = `MEM-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+          db.prepare(
+            `INSERT INTO Memberships (id, user_id, email, tier, annual_fee_gbp, status, preferred_region, annual_credit_total_gbp, annual_credit_remaining_gbp, starts_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, 'Active', 'Cotswolds', ?, ?, datetime('now'), datetime('now', '+1 year'))`
+          ).run(
+            membershipId, guestUser.id, guestUser.email, String(tier_id), fee,
+            tier.annualCreditGbp, tier.annualCreditGbp
+          );
+          const paymentId = `MPAY-${crypto.randomUUID().slice(0, 8)}`;
+          db.prepare(
+            `INSERT INTO MembershipPayments (id, membership_id, guest_email, amount_gbp, card_brand, card_last4, status)
+             VALUES (?, ?, ?, ?, ?, ?, 'Paid')`
+          ).run(paymentId, membershipId, guestUser.email, fee, cleanBrand, cleanLast4);
+          logAudit(guestUser.id, 'MEMBERSHIP_PAYMENT', 'Membership', membershipId, `${tier_id} GBP ${fee} paid (simulated checkout)`, {
+            newValue: membershipId,
+          });
+          return {
+            membership: db.prepare(`${MEMBERSHIP_SELECT} WHERE m.id = ?`).get(membershipId),
+            payment: db.prepare('SELECT * FROM MembershipPayments WHERE id = ?').get(paymentId),
+          };
+        });
+        return sendJson(res, 201, { ok: true, membership: result.membership, payment: result.payment });
+      }
 
       if (pathname === '/api/guest/profile' && req.method === 'GET') {
         const account = db
@@ -409,6 +576,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, {
           user: { ...account, roles: guestUser.roles },
           guest,
+          membership: latestMembershipForEmail(guestUser.email),
           stats: {
             totalBookings: statsRow.total_bookings,
             activeBookings: statsRow.active_bookings,
@@ -459,6 +627,7 @@ const server = http.createServer(async (req, res) => {
           db.prepare('SELECT id, full_name, email, phone, preferences, created_at FROM Guests WHERE email = ?').get(guestUser.email) ??
           null;
 
+        logAudit(guestUser.id, 'PROFILE_UPDATE', 'User', guestUser.id, 'Updated own profile');
         return sendJson(res, 200, {
           ok: true,
           user: { ...account, roles: guestUser.roles },
@@ -482,7 +651,10 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/guest/bookings' && req.method === 'POST') {
-        const { property_id, room_id, check_in, check_out, check_in_time, check_out_time, guests_count, adults_count, children_count } = await readBody(req);
+        const {
+          property_id, room_id, check_in, check_out, check_in_time, check_out_time,
+          guests_count, adults_count, children_count, special_requests,
+        } = await readBody(req);
         if (!property_id || !check_in || !check_out) {
           return sendJson(res, 400, { error: 'Property, check-in and check-out are required' });
         }
@@ -502,18 +674,34 @@ const server = http.createServer(async (req, res) => {
           }
           cleanRoomId = roomRow.id;
         }
+        const todayRow = db.prepare("SELECT date('now') AS today").get();
+        if (String(check_in) < todayRow.today) {
+          return sendJson(res, 400, { error: 'Check-in cannot be in the past' });
+        }
         const nights = Math.round((new Date(check_out) - new Date(check_in)) / 86400000);
         if (!Number.isFinite(nights) || nights < 1) {
           return sendJson(res, 400, { error: 'Check-out must be after check-in' });
         }
-        const guests = Number(guests_count || 2);
-        const adultsNum = adults_count !== undefined ? Number(adults_count) : guests;
-        const childrenNum = children_count !== undefined ? Number(children_count) : 0;
-        if (!Number.isInteger(guests) || guests < 1) {
-          return sendJson(res, 400, { error: 'Guests must be 1 or more' });
+        const minimumNights = Number(property.minimum_nights ?? 2);
+        if (nights < minimumNights) {
+          return sendJson(res, 400, { error: `Minimum stay is ${minimumNights} nights` });
         }
-        const totalGbp = nights * property.nightly_rate_gbp;
-        const createdId = withTransaction(() => {
+        const adultsNum = adults_count !== undefined && adults_count !== null && adults_count !== '' ? Number(adults_count) : Number(guests_count || 2);
+        const childrenNum = children_count !== undefined && children_count !== null && children_count !== '' ? Number(children_count) : 0;
+        if (!Number.isInteger(adultsNum) || adultsNum < 1) {
+          return sendJson(res, 400, { error: 'At least 1 adult is required' });
+        }
+        if (!Number.isInteger(childrenNum) || childrenNum < 0) {
+          return sendJson(res, 400, { error: 'Children count cannot be negative' });
+        }
+        const guests = adultsNum + childrenNum;
+        if (property.max_guests && guests > Number(property.max_guests)) {
+          return sendJson(res, 400, { error: `Party size exceeds the maximum of ${property.max_guests} guests` });
+        }
+        const cleanSpecialRequests = special_requests ? String(special_requests).trim().slice(0, 500) || null : null;
+        const tierId = activeMembershipTierId(guestUser.email);
+        const pricing = computeBookingPricing(property, nights, tierId);
+        const created = withTransaction(() => {
           const overlap = db
             .prepare(
               `SELECT id FROM Reservations
@@ -534,14 +722,30 @@ const server = http.createServer(async (req, res) => {
           }
           const resId = `RES-${crypto.randomUUID().slice(0, 8)}`;
           db.prepare(
-            `INSERT INTO Reservations (id, property_id, guest_id, room_id, check_in, check_out, check_in_time, check_out_time, guests_count, adults_count, children_count, total_gbp, source, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Direct', 'Confirmed')`
-          ).run(resId, dbPropertyId, guest.id, cleanRoomId, check_in, check_out, cleanInTime, cleanOutTime, guests, adultsNum, childrenNum, totalGbp);
+            `INSERT INTO Reservations (id, property_id, guest_id, room_id, check_in, check_out, check_in_time, check_out_time, guests_count, adults_count, children_count, special_requests, discount_pct, discount_amount_gbp, cleaning_fee_gbp, concierge_fee_gbp, total_gbp, source, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Direct', 'Confirmed')`
+          ).run(
+            resId, dbPropertyId, guest.id, cleanRoomId, check_in, check_out, cleanInTime, cleanOutTime,
+            guests, adultsNum, childrenNum, cleanSpecialRequests,
+            pricing.discountPct, pricing.discountAmountGbp, pricing.cleaningFeeGbp, pricing.conciergeFeeGbp,
+            pricing.totalGbp
+          );
           createArrivalPreparationTask(dbPropertyId, check_in, cleanInTime);
-          logAudit(guestUser.id, 'GUEST_BOOKING_CREATE', 'Reservation', resId, `${dbPropertyId} (${check_in} to ${check_out})`);
+          logAudit(
+            guestUser.id, 'GUEST_BOOKING_CREATE', 'Reservation', resId,
+            `${dbPropertyId} (${check_in} to ${check_out}) — ${pricing.discountLabel}, total GBP ${pricing.totalGbp}${cleanSpecialRequests ? `; notes: ${cleanSpecialRequests}` : ''}`,
+            { villaId: dbPropertyId, newValue: String(pricing.totalGbp) }
+          );
           return resId;
         });
-        return sendJson(res, 201, { ok: true, id: createdId });
+        return sendJson(res, 201, {
+          ok: true,
+          id: created,
+          status: 'Confirmed',
+          check_in_time: cleanInTime,
+          check_out_time: cleanOutTime,
+          pricing,
+        });
       }
 
       if (pathname === '/api/guest/reviews' && req.method === 'POST') {
@@ -1595,11 +1799,36 @@ const server = http.createServer(async (req, res) => {
           entry.revenueGbp += Number(b.total_gbp || 0);
           bySourceMap.set(b.source, entry);
         }
+        const membershipPayments = isSuperAccount
+          ? db
+              .prepare(
+                `SELECT mp.id, mp.membership_id, m.id AS reference, m.tier AS tier_id, mp.guest_email,
+                        u.full_name AS guest_name, mp.amount_gbp, mp.card_brand, mp.card_last4,
+                        mp.status AS payment_status, mp.paid_at, m.status AS membership_status,
+                        m.starts_at AS period_start, m.expires_at AS period_end
+                 FROM MembershipPayments mp
+                 JOIN Memberships m ON m.id = mp.membership_id
+                 LEFT JOIN Users u ON u.email = mp.guest_email
+                 ORDER BY mp.paid_at DESC`
+              )
+              .all()
+          : [];
+        const membershipTotals = {
+          collectedGbp: membershipPayments
+            .filter((p) => p.payment_status === 'Paid')
+            .reduce((s, p) => s + Number(p.amount_gbp || 0), 0),
+          activeMembers: isSuperAccount
+            ? db.prepare("SELECT COUNT(*) AS c FROM Memberships WHERE status = 'Active'").get().c
+            : 0,
+          paymentsCount: membershipPayments.length,
+        };
         return sendJson(res, 200, {
           totals,
           byProperty: [...byPropertyMap.values()].sort((a, b) => b.revenueGbp - a.revenueGbp),
           bySource: [...bySourceMap.values()],
           bookings,
+          membershipPayments,
+          membershipTotals,
         });
       }
 
@@ -2184,7 +2413,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/super/users' && req.method === 'POST') {
-        const { full_name, email, password, department, mobile, role_id, villa_id } = await readBody(req);
+        const { full_name, email, password, department, mobile, role_id, villa_id, villa_ids } = await readBody(req);
         if (mobile !== undefined && String(mobile).trim() && !/^[+0-9][0-9\s\-()]{6,19}$/.test(String(mobile).trim())) {
           return sendJson(res, 400, { error: 'Enter a valid mobile number' });
         }
@@ -2206,14 +2435,21 @@ const server = http.createServer(async (req, res) => {
         if (role_id && !roleRow) {
           return sendJson(res, 400, { error: 'Invalid role' });
         }
-        let cleanVillaId = villa_id ? String(villa_id).trim() : null;
-        if (cleanVillaId && !db.prepare('SELECT id FROM Properties WHERE id = ?').get(cleanVillaId)) {
-          return sendJson(res, 400, { error: 'Invalid villa' });
+        let cleanVillaIds = Array.isArray(villa_ids)
+          ? [...new Set(villa_ids.map((v) => String(v).trim()).filter(Boolean))]
+          : villa_id
+            ? [String(villa_id).trim()]
+            : [];
+        for (const vid of cleanVillaIds) {
+          if (!db.prepare('SELECT id FROM Properties WHERE id = ?').get(vid)) {
+            return sendJson(res, 400, { error: 'Invalid villa' });
+          }
         }
-        if (roleRow?.scope === 'operations' && !cleanVillaId) {
+        if (roleRow?.scope === 'operations' && cleanVillaIds.length === 0) {
           return sendJson(res, 400, { error: 'Select the assigned villa for this Operations account' });
         }
-        if (roleRow?.scope === 'super') cleanVillaId = null;
+        if (roleRow?.scope === 'super') cleanVillaIds = [];
+        let cleanVillaId = cleanVillaIds[0] || null;
         const id = `usr-${crypto.randomUUID().slice(0, 8)}`;
         withTransaction(() => {
           db.prepare('INSERT INTO Users (id, email, password_hash, full_name, department, mobile, villa_id, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)').run(
@@ -2228,6 +2464,9 @@ const server = http.createServer(async (req, res) => {
           if (role_id) {
             db.prepare('INSERT INTO UserRoles (user_id, role_id) VALUES (?, ?)').run(id, role_id);
           }
+          for (const vid of cleanVillaIds) {
+            db.prepare('INSERT OR IGNORE INTO UserVillaAssignments (user_id, villa_id) VALUES (?, ?)').run(id, vid);
+          }
         });
         logAudit(user.id, 'USER_CREATE', 'User', id, `Created ${cleanEmail}`);
         return sendJson(res, 201, { ok: true, id });
@@ -2235,7 +2474,7 @@ const server = http.createServer(async (req, res) => {
 
       if (pathname.startsWith('/api/super/users/') && req.method === 'PATCH') {
         const targetId = pathname.split('/').pop();
-        const { full_name, email, department, mobile, is_active, password, role_id, villa_id } = await readBody(req);
+        const { full_name, email, department, mobile, is_active, password, role_id, villa_id, villa_ids } = await readBody(req);
         if (mobile !== undefined && String(mobile).trim() && !/^[+0-9][0-9\s\-()]{6,19}$/.test(String(mobile).trim())) {
           return sendJson(res, 400, { error: 'Enter a valid mobile number' });
         }
@@ -2264,6 +2503,16 @@ const server = http.createServer(async (req, res) => {
         if (cleanVillaId && !db.prepare('SELECT id FROM Properties WHERE id = ?').get(cleanVillaId)) {
           return sendJson(res, 400, { error: 'Invalid villa' });
         }
+        let cleanVillaIds = null;
+        if (Array.isArray(villa_ids)) {
+          cleanVillaIds = [...new Set(villa_ids.map((v) => String(v).trim()).filter(Boolean))];
+          for (const vid of cleanVillaIds) {
+            if (!db.prepare('SELECT id FROM Properties WHERE id = ?').get(vid)) {
+              return sendJson(res, 400, { error: 'Invalid villa' });
+            }
+          }
+          cleanVillaId = cleanVillaIds[0] || null;
+        }
         let effectiveScope = null;
         if (role_id !== undefined) {
           effectiveScope = role_id ? db.prepare('SELECT scope FROM Roles WHERE id = ?').get(role_id)?.scope || null : null;
@@ -2276,7 +2525,10 @@ const server = http.createServer(async (req, res) => {
         if (effectiveScope === 'operations' && !cleanVillaId) {
           return sendJson(res, 400, { error: 'Operations accounts must have an assigned villa' });
         }
-        if (effectiveScope === 'super') cleanVillaId = null;
+        if (effectiveScope === 'super') {
+          cleanVillaId = null;
+          cleanVillaIds = [];
+        }
         withTransaction(() => {
           db.prepare(
             `UPDATE Users
@@ -2298,6 +2550,21 @@ const server = http.createServer(async (req, res) => {
             db.prepare('DELETE FROM UserRoles WHERE user_id = ?').run(targetId);
             if (role_id) {
               db.prepare('INSERT INTO UserRoles (user_id, role_id) VALUES (?, ?)').run(targetId, role_id);
+            }
+          }
+          // Keep the join table (read by the ops guard) in sync with villa_id.
+          // Unchanged primary villa leaves existing multi-villa pairs intact.
+          if (effectiveScope === 'super') {
+            db.prepare('DELETE FROM UserVillaAssignments WHERE user_id = ?').run(targetId);
+          } else if (cleanVillaIds) {
+            db.prepare('DELETE FROM UserVillaAssignments WHERE user_id = ?').run(targetId);
+            for (const vid of cleanVillaIds) {
+              db.prepare('INSERT OR IGNORE INTO UserVillaAssignments (user_id, villa_id) VALUES (?, ?)').run(targetId, vid);
+            }
+          } else if (villa_id !== undefined && cleanVillaId !== (existing.villa_id || null)) {
+            db.prepare('DELETE FROM UserVillaAssignments WHERE user_id = ?').run(targetId);
+            if (cleanVillaId) {
+              db.prepare('INSERT OR IGNORE INTO UserVillaAssignments (user_id, villa_id) VALUES (?, ?)').run(targetId, cleanVillaId);
             }
           }
         });

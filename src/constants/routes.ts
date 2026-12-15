@@ -9,6 +9,7 @@ export const ROUTES = {
   about: '/about',
   contact: '/contact',
   membership: '/membership',
+  membershipCheckout: '/membership/checkout',
   login: '/login',
   register: '/register',
 

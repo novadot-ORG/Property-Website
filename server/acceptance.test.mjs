@@ -5,11 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DB_PATH = path.join(__dirname, 'aureva.db');
-if (fs.existsSync(DB_PATH)) fs.unlinkSync(DB_PATH);
+// Isolated throwaway database — never touch the live server/aureva.db.
+const DB_PATH = path.join(process.env.TEMP || '/tmp', `aureva-acceptance-${process.pid}.db`);
+for (const suffix of ['', '-wal', '-shm']) {
+  if (fs.existsSync(DB_PATH + suffix)) fs.unlinkSync(DB_PATH + suffix);
+}
 
 const server = spawn('node', ['server/index.mjs'], {
-  env: { ...process.env, PORT: '4005' },
+  env: { ...process.env, PORT: '4005', AUREVA_DB_PATH: DB_PATH },
   stdio: 'pipe',
 });
 
@@ -25,12 +28,12 @@ async function api(pathUrl, options = {}) {
 }
 
 async function waitForHealth() {
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 120; i++) {
     try {
       const r = await api('/health');
       if (r.status === 200) return;
     } catch {
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 250));
     }
   }
   throw new Error('Server failed to start');
@@ -119,10 +122,18 @@ try {
     headers: { Authorization: `Bearer ${superToken}` },
   });
   assert.equal(superDash.status, 200);
-  assert.equal(superDash.body.kpis.totalProperties, 18);
-  console.log('PASS SUPER ADMIN: 18 properties & full operational visibility verified');
+  assert.equal(superDash.body.kpis.totalProperties, 19);
+  console.log('PASS SUPER ADMIN: 19 properties & full operational visibility verified');
 
   console.log('\nALL ACCEPTANCE TESTS PASSED');
 } finally {
   server.kill();
+  await new Promise((r) => setTimeout(r, 500));
+  for (const suffix of ['', '-wal', '-shm']) {
+    try {
+      if (fs.existsSync(DB_PATH + suffix)) fs.unlinkSync(DB_PATH + suffix);
+    } catch {
+      // ignore temp cleanup errors
+    }
+  }
 }

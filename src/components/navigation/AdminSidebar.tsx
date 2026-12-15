@@ -3,17 +3,14 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ACTIVE_VILLA_STORAGE_KEY } from '@/hooks/useActiveVilla';
 import {
   AlertTriangle,
-  ArrowUpRight,
   ChevronDown,
   Boxes,
   Building2,
   CalendarDays,
   ClipboardCheck,
-  Home,
   LayoutDashboard,
   LogOut,
   Megaphone,
-  MessageSquare,
   PanelLeft,
   Plus,
   PoundSterling,
@@ -27,7 +24,6 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import { ROUTES } from '@/constants/routes';
 import { adminApi, getAdminToken, setAdminToken } from '@/services/api/admin.api';
 
 export type AdminScope = 'super' | 'operations';

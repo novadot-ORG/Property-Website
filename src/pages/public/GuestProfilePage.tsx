@@ -4,7 +4,7 @@ import { CalendarDays, Check, ChevronDown, Crown, LogOut, Pencil, X } from 'luci
 import { ROUTES } from '@/constants/routes';
 import {
   MEMBERSHIP_TIERS,
-  getGuestMembership,
+  membershipFromApi,
   type GuestMembershipRecord,
 } from '@/constants/membership';
 import { PageHead } from '@/components/common/PageHead';
@@ -13,6 +13,7 @@ import { formatDateDdMmYyyy } from '@/utils/date';
 import {
   clearGuestSession,
   getGuestBookings,
+  getGuestMembership,
   getGuestProfile,
   getGuestSession,
   updateGuestProfile,
@@ -72,12 +73,16 @@ export function GuestProfilePage() {
       return;
     }
     let cancelled = false;
-    Promise.all([getGuestProfile(session.token), getGuestBookings(session.token)])
-      .then(([profileRes, bookingsRes]) => {
+    Promise.all([
+      getGuestProfile(session.token),
+      getGuestBookings(session.token),
+      getGuestMembership(session.token).catch(() => null),
+    ])
+      .then(([profileRes, bookingsRes, membershipRes]) => {
         if (cancelled) return;
         setProfile(profileRes);
         setBookings(bookingsRes.bookings);
-        setMembership(getGuestMembership(profileRes.user.email));
+        setMembership(membershipRes?.membership ?? membershipFromApi(profileRes.membership ?? null));
       })
       .catch((err) => {
         if (!cancelled) {
@@ -104,6 +109,17 @@ export function GuestProfilePage() {
       document.getElementById('bookings')?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [loading, location.hash]);
+
+  useEffect(() => {
+    if (!expandedBookingId) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(`booking-${expandedBookingId}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [expandedBookingId]);
 
   const handleSignOut = () => {
     clearGuestSession();
@@ -191,7 +207,7 @@ export function GuestProfilePage() {
     {
       label: 'Membership',
       value: membership
-        ? `${membership.tierId} (${membership.annualFee} / year · ${membership.status})`
+        ? `${membership.tierId} (${formatCurrencyGbp(membership.annualFeeGbp)} / year · ${membership.status})`
         : 'Standard Guest — No Private Membership',
     },
     { label: 'Department', value: user.department || '—' },
@@ -390,16 +406,26 @@ export function GuestProfilePage() {
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-[#5B4632]">
-                    Reference: <span className="font-mono font-semibold text-[#241B13]">{membership.reference}</span> ·
-                    Preferred Region: <strong className="font-medium text-[#241B13]">{membership.preferredRegion}</strong>
+                    Reference: <span className="font-mono font-semibold text-[#241B13]">{membership.reference}</span>
+                    {membership.periodEnd && (
+                      <>
+                        {' '}· Valid until{' '}
+                        <strong className="font-medium text-[#241B13]">
+                          {formatDateDdMmYyyy(membership.periodEnd)}
+                        </strong>
+                      </>
+                    )}
                   </p>
                 </div>
                 <div className="text-left sm:text-right">
                   <p className="font-editorial text-2xl font-semibold text-[#171916]">
-                    {membership.annualFee} <span className="text-xs font-normal text-[#5B4632]">/ year</span>
+                    {formatCurrencyGbp(membership.annualFeeGbp)}{' '}
+                    <span className="text-xs font-normal text-[#5B4632]">/ year</span>
                   </p>
                   <p className="text-[11px] text-[#5B4632]">
-                    Requested on {formatDateDdMmYyyy(membership.requestedAt)}
+                    {membership.paidAt
+                      ? `Paid on ${formatDateDdMmYyyy(membership.paidAt)}`
+                      : `Member since ${formatDateDdMmYyyy(membership.createdAt)}`}
                   </p>
                 </div>
               </div>
@@ -428,7 +454,7 @@ export function GuestProfilePage() {
                 to={ROUTES.membership}
                 className="inline-flex items-center justify-center rounded-lg bg-[#18271D] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#F5F0E7] hover:bg-[#24382B]"
               >
-                Request Membership
+                Explore Membership
               </Link>
             </div>
           )}
@@ -483,12 +509,27 @@ export function GuestProfilePage() {
                         : `${booking.guests_count} Guests`,
                   },
                   { label: 'Source', value: booking.source },
+                  ...(booking.special_requests
+                    ? [{ label: 'Concierge Notes', value: booking.special_requests }]
+                    : []),
+                  ...(booking.discount_pct
+                    ? [
+                        {
+                          label: 'Offer Applied',
+                          value: `${booking.discount_pct}% (−${formatCurrencyGbp(booking.discount_amount_gbp ?? 0)})`,
+                        },
+                      ]
+                    : []),
                   { label: 'Status', value: booking.status },
                   { label: 'Total', value: formatCurrencyGbp(booking.total_gbp) },
                   { label: 'Booked On', value: formatDateDdMmYyyy(booking.created_at) },
                 ];
                 return (
-                  <div key={booking.id} className="overflow-hidden rounded-xl border border-[#EAE0D0] bg-[#FAF6EE]">
+                  <div
+                    key={booking.id}
+                    id={`booking-${booking.id}`}
+                    className="scroll-mt-28 overflow-hidden rounded-xl border border-[#EAE0D0] bg-[#FAF6EE]"
+                  >
                     <button
                       type="button"
                       onClick={() => setExpandedBookingId(expanded ? null : booking.id)}

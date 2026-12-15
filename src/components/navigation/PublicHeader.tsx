@@ -55,8 +55,8 @@ export function PublicHeader() {
     <header className="sticky top-0 z-50 w-full border-b border-[#D5B77A]/35 bg-[#18271D] text-[#F5F0E7] shadow-[0_12px_32px_-18px_rgba(24,39,29,0.65)] transition-colors duration-300">
       <div className="border-b border-[#D5B77A]/25 bg-[#121E16] px-4 py-1.5 text-center text-[11px] font-medium tracking-[0.08em] text-[#EAD9AE] sm:text-xs">
         <span className="font-semibold uppercase tracking-wider text-[#FBE8AC]">Stay Offers:</span>{' '}
-        5+ nights <strong className="font-semibold text-[#FBE8AC]">10% OFF</strong> · Direct booking savings{' '}
-        <strong className="font-semibold text-[#FBE8AC]">3% OFF</strong>
+        Direct booking savings <strong className="font-semibold text-[#FBE8AC]">2% OFF</strong> · Members save{' '}
+        <strong className="font-semibold text-[#FBE8AC]">5%–15%</strong>
       </div>
       <div className="relative z-40 mx-auto flex h-20 max-w-7xl items-center justify-between bg-[#18271D] px-4 sm:px-6 lg:px-8">
         <Link to={ROUTES.home}>

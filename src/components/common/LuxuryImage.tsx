@@ -17,11 +17,13 @@ export function LuxuryImage({
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
+  const resolvedSrc = src && !src.startsWith('http') ? encodeURI(src) : src;
+
   return (
     <div className={cn('relative overflow-hidden bg-[#E7E3DA]', aspectClassName)}>
       {!failed ? (
         <img
-          src={src}
+          src={resolvedSrc}
           alt={alt}
           loading={eager ? 'eager' : 'lazy'}
           decoding={eager ? 'sync' : 'async'}
