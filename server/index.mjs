@@ -980,7 +980,17 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/ops/properties' && req.method === 'GET') {
         const properties = await db
           .prepare(
-            `SELECT p.*, u.full_name as manager_name, u.email as manager_email
+            `SELECT p.*,
+                    COALESCE(
+                      u.full_name,
+                      (SELECT ua_u.full_name FROM UserVillaAssignments uva JOIN Users ua_u ON ua_u.id = uva.user_id WHERE uva.villa_id = p.id AND ua_u.is_active = 1 ORDER BY ua_u.id LIMIT 1),
+                      (SELECT vu.full_name FROM Users vu WHERE vu.villa_id = p.id AND vu.is_active = 1 ORDER BY vu.id LIMIT 1)
+                    ) as manager_name,
+                    COALESCE(
+                      u.email,
+                      (SELECT ua_u.email FROM UserVillaAssignments uva JOIN Users ua_u ON ua_u.id = uva.user_id WHERE uva.villa_id = p.id AND ua_u.is_active = 1 ORDER BY ua_u.id LIMIT 1),
+                      (SELECT vu.email FROM Users vu WHERE vu.villa_id = p.id AND vu.is_active = 1 ORDER BY vu.id LIMIT 1)
+                    ) as manager_email
              FROM Properties p
              LEFT JOIN Users u ON u.id = p.manager_id
              ${assignedVillaId ? 'WHERE p.id = ?' : ''}
@@ -2584,7 +2594,17 @@ const server = http.createServer(async (req, res) => {
         const unresolvedAlerts = (await db.prepare("SELECT COUNT(*) as c FROM Alerts WHERE status != 'Resolved'").get()).c;
         const properties = await db
           .prepare(
-            `SELECT p.*, u.full_name as manager_name, u.email as manager_email
+            `SELECT p.*,
+                    COALESCE(
+                      u.full_name,
+                      (SELECT ua_u.full_name FROM UserVillaAssignments uva JOIN Users ua_u ON ua_u.id = uva.user_id WHERE uva.villa_id = p.id AND ua_u.is_active = 1 ORDER BY ua_u.id LIMIT 1),
+                      (SELECT vu.full_name FROM Users vu WHERE vu.villa_id = p.id AND vu.is_active = 1 ORDER BY vu.id LIMIT 1)
+                    ) as manager_name,
+                    COALESCE(
+                      u.email,
+                      (SELECT ua_u.email FROM UserVillaAssignments uva JOIN Users ua_u ON ua_u.id = uva.user_id WHERE uva.villa_id = p.id AND ua_u.is_active = 1 ORDER BY ua_u.id LIMIT 1),
+                      (SELECT vu.email FROM Users vu WHERE vu.villa_id = p.id AND vu.is_active = 1 ORDER BY vu.id LIMIT 1)
+                    ) as manager_email
              FROM Properties p
              LEFT JOIN Users u ON u.id = p.manager_id
              ORDER BY p.id`
@@ -2660,7 +2680,17 @@ const server = http.createServer(async (req, res) => {
         const propId = pathname.split('/').pop();
         const property = await db
           .prepare(
-            `SELECT p.*, u.full_name AS manager_name, u.email AS manager_email
+            `SELECT p.*,
+                    COALESCE(
+                      u.full_name,
+                      (SELECT ua_u.full_name FROM UserVillaAssignments uva JOIN Users ua_u ON ua_u.id = uva.user_id WHERE uva.villa_id = p.id AND ua_u.is_active = 1 ORDER BY ua_u.id LIMIT 1),
+                      (SELECT vu.full_name FROM Users vu WHERE vu.villa_id = p.id AND vu.is_active = 1 ORDER BY vu.id LIMIT 1)
+                    ) AS manager_name,
+                    COALESCE(
+                      u.email,
+                      (SELECT ua_u.email FROM UserVillaAssignments uva JOIN Users ua_u ON ua_u.id = uva.user_id WHERE uva.villa_id = p.id AND ua_u.is_active = 1 ORDER BY ua_u.id LIMIT 1),
+                      (SELECT vu.email FROM Users vu WHERE vu.villa_id = p.id AND vu.is_active = 1 ORDER BY vu.id LIMIT 1)
+                    ) AS manager_email
              FROM Properties p LEFT JOIN Users u ON u.id = p.manager_id
              WHERE p.id = ?`
           )

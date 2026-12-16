@@ -194,7 +194,7 @@ export function OpsFinancePage() {
           ].map((card) => (
             <div key={card.label} className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-5">
               <p className="text-xs uppercase tracking-wider text-[#9A5A17]">{card.label}</p>
-              <p className="mt-2 font-editorial text-3xl text-[#241B13]">{card.value}</p>
+              <p className="mt-2 font-sans text-3xl font-semibold tabular-nums text-[#241B13]">{card.value}</p>
               <p className="mt-1 text-xs text-[#5B4632]">{card.sub}</p>
             </div>
           ))}
@@ -248,7 +248,7 @@ export function OpsFinancePage() {
                       <p className="text-sm font-medium text-[#241B13]">{row.source}</p>
                       <p className="text-xs text-[#5B4632]">{row.bookings} booking(s)</p>
                     </div>
-                    <p className="font-editorial text-xl text-[#241B13]">{formatCurrencyGbp(row.revenueGbp)}</p>
+                    <p className="font-sans text-xl font-semibold tabular-nums text-[#241B13]">{formatCurrencyGbp(row.revenueGbp)}</p>
                   </div>
                 ))}
               </div>
@@ -465,7 +465,7 @@ export function OpsFinancePage() {
                       byStatus.map((row) => (
                         <div key={row.status} className="flex items-center justify-between rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-4 py-3">
                           <span className="text-sm font-medium text-[#241B13]">{row.status}</span>
-                          <span className="font-editorial text-xl text-[#241B13]">{row.count}</span>
+                          <span className="font-sans text-xl font-semibold tabular-nums text-[#241B13]">{row.count}</span>
                         </div>
                       ))
                     )}

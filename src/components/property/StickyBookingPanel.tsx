@@ -111,7 +111,7 @@ export function StickyBookingPanel({
   const [checkOutTime, setCheckOutTime] = useState(pendingBooking?.checkOutTime || '11:00');
   const [adults, setAdults] = useState(pendingBooking?.adults || 2);
   const [children, setChildren] = useState(pendingBooking?.children ?? 0);
-  const [specialRequests, setSpecialRequests] = useState(pendingBooking?.specialRequests ?? '');
+  const specialRequests = pendingBooking?.specialRequests ?? '';
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
   const [submittedPricing, setSubmittedPricing] = useState<BookingPricing | null>(null);
   const [submittedStatus, setSubmittedStatus] = useState<string>('Confirmed');
@@ -328,7 +328,7 @@ export function StickyBookingPanel({
   };
 
   return (
-    <aside className="border border-[#E7E3DA] bg-[#FFFFFF] p-5 [scrollbar-width:thin] lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto">
+    <aside className="border border-[#E7E3DA] bg-[#FFFFFF] p-5 [scrollbar-width:thin] lg:sticky lg:top-24 lg:self-start lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto">
       <div className="flex items-baseline justify-between border-b border-[#E7E3DA] pb-3">
         <div>
           <span className="font-sans text-2xl font-semibold text-[#171916]">
@@ -385,11 +385,11 @@ export function StickyBookingPanel({
               { label: 'Check-out Time', value: checkOutTime || '11:00' },
               ...((submittedPricing?.discountAmountGbp ?? 0) > 0
                 ? [
-                    {
-                      label: 'Offer Applied',
-                      value: `${submittedPricing!.discountLabel} (−${formatCurrencyGbp(submittedPricing!.discountAmountGbp)})`,
-                    },
-                  ]
+                  {
+                    label: 'Offer Applied',
+                    value: `${submittedPricing!.discountLabel} (−${formatCurrencyGbp(submittedPricing!.discountAmountGbp)})`,
+                  },
+                ]
                 : []),
               {
                 label: 'Guests',
@@ -551,81 +551,10 @@ export function StickyBookingPanel({
             Party size: {adults + children} of max {villa.maxGuests}
           </p>
 
-          <div>
-            <label
-              htmlFor="booking-notes"
-              className="mb-1 block text-[11px] font-medium tracking-[0.1em] uppercase text-[#343832]"
-            >
-              Concierge Notes (Optional)
-            </label>
-            <textarea
-              id="booking-notes"
-              rows={2}
-              value={specialRequests}
-              onChange={(e) => setSpecialRequests(e.target.value)}
-              placeholder="Private chef, helicopter transfer, or arrival preferences..."
-              className="w-full border border-[#E7E3DA] bg-[#F7F5EF]/40 px-3 py-2 text-sm text-[#171916] placeholder:text-[#858B78]"
-            />
-          </div>
-
           {validationError && (
             <p role="alert" className="text-xs text-red-700">
               {validationError}
             </p>
-          )}
-
-          {membershipTierId ? (
-            <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-[#FFF6D6] to-[#FDE8B4] px-3.5 py-2.5 text-[#241B13] shadow-xs">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A5A17]">
-                {membershipTierId} Member Offers
-              </p>
-              <div className="mt-1 space-y-0.5 text-xs font-medium sm:text-sm">
-                {membershipTierId === 'Seasonal Retreat' && (
-                  <p>
-                    <strong className="font-bold text-[#9A5A17]">5% OFF</strong> member savings on every stay
-                  </p>
-                )}
-                {membershipTierId === 'Private Estate' && (
-                  <>
-                    <p>
-                      Under 5 nights <strong className="font-bold text-[#9A5A17]">5% OFF</strong>
-                    </p>
-                    <p>
-                      5+ nights <strong className="font-bold text-[#9A5A17]">10% OFF</strong>
-                    </p>
-                  </>
-                )}
-                {membershipTierId === 'Founding Member' && (
-                  <>
-                    <p>
-                      Under 5 nights <strong className="font-bold text-[#9A5A17]">5% OFF</strong> · 5–9 nights{' '}
-                      <strong className="font-bold text-[#9A5A17]">10% OFF</strong>
-                    </p>
-                    <p>
-                      10+ nights <strong className="font-bold text-[#9A5A17]">15% OFF</strong>
-                    </p>
-                  </>
-                )}
-                <p className="text-[11px] font-normal text-[#5B4632]">
-                  One offer applies per booking — never stacked.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-[#FFF6D6] to-[#FDE8B4] px-3.5 py-2.5 text-[#241B13] shadow-xs">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A5A17]">
-                Membership Offers
-              </p>
-              <p className="mt-1 text-xs font-medium sm:text-sm">
-                Members save <strong className="font-bold text-[#9A5A17]">5%–15% OFF</strong> on stays
-              </p>
-              <p className="mt-0.5 text-[11px] text-[#5B4632]">
-                One offer applies per booking — never stacked.{' '}
-                <Link to={ROUTES.membership} className="font-semibold text-[#9A5A17] underline">
-                  Explore Membership
-                </Link>
-              </p>
-            </div>
           )}
 
           {nights > 0 && Boolean(checkInTime) && Boolean(checkOutTime) && (

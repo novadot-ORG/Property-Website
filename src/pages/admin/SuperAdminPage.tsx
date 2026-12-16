@@ -916,7 +916,7 @@ export function SuperAdminPage() {
               ].map((card) => (
                 <div key={card.label} className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
                   <p className="text-[11px] uppercase tracking-wider text-[#9A5A17]">{card.label}</p>
-                  <p className="mt-1 font-editorial text-2xl text-[#241B13]">{card.value}</p>
+                  <p className="mt-1 font-sans text-2xl font-semibold tabular-nums text-[#241B13]">{card.value}</p>
                   <p className="text-[11px] text-[#5B4632]">{card.sub}</p>
                 </div>
               ))}
@@ -1915,7 +1915,7 @@ export function SuperAdminPage() {
               ].map((card) => (
                 <div key={card.label} className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
                   <p className="text-[11px] uppercase tracking-wider text-[#9A5A17]">{card.label}</p>
-                  <p className="mt-1 font-editorial text-2xl text-[#241B13]">{card.value}</p>
+                  <p className="mt-1 font-sans text-2xl font-semibold tabular-nums text-[#241B13]">{card.value}</p>
                   <p className="text-[11px] text-[#5B4632]">{card.sub}</p>
                 </div>
               ))}

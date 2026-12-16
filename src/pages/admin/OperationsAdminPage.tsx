@@ -602,7 +602,7 @@ export function OperationsAdminPage() {
                     <span className="text-xs uppercase tracking-wider">Products To Buy</span>
                     <ShoppingCart className="h-4 w-4" />
                   </div>
-                  <p className="mt-2 font-editorial text-3xl text-[#241B13]">{needToBuy.length}</p>
+                  <p className="mt-2 font-sans text-3xl font-semibold tabular-nums text-[#241B13]">{needToBuy.length}</p>
                   <p className="mt-1 text-xs text-[#5B4632]">Below required level</p>
                 </div>
               </div>

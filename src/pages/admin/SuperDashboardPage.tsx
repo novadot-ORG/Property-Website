@@ -169,7 +169,7 @@ export function SuperDashboardPage() {
           {kpiCards.map((card) => (
             <div key={card.label} className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-5">
               <p className="text-xs uppercase tracking-wider text-[#9A5A17]">{card.label}</p>
-              <p className="mt-2 font-editorial text-3xl text-[#241B13]">{card.value}</p>
+              <p className="mt-2 font-sans text-3xl font-semibold tabular-nums text-[#241B13]">{card.value}</p>
               <p className="mt-1 text-xs text-[#5B4632]">{card.sub}</p>
             </div>
           ))}
@@ -179,7 +179,7 @@ export function SuperDashboardPage() {
           {insightCards.map((card) => (
             <div key={card.label} className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-5">
               <p className="text-xs uppercase tracking-wider text-[#9A5A17]">{card.label}</p>
-              <p className="mt-2 font-editorial text-2xl text-[#241B13]">{card.value}</p>
+              <p className="mt-2 font-sans text-2xl font-semibold tabular-nums text-[#241B13]">{card.value}</p>
               <p className="mt-1 text-xs text-[#5B4632]">{card.sub}</p>
             </div>
           ))}

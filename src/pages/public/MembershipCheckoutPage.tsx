@@ -419,7 +419,7 @@ export function MembershipCheckoutPage() {
                 </div>
                 <div className="flex items-baseline justify-between border-t border-white/15 pt-2 font-medium text-white">
                   <span>Due today</span>
-                  <span className="font-editorial text-xl">{formatCurrencyGbp(tier.feeGbp)}</span>
+                  <span className="font-sans text-xl font-semibold tabular-nums">{formatCurrencyGbp(tier.feeGbp)}</span>
                 </div>
               </div>
             </aside>

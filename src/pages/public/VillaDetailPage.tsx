@@ -6,14 +6,11 @@ import {
   Building2,
   Cctv,
   Check,
-  Clock,
   Compass,
   Home,
   Laptop,
-  Layers,
   MapPin,
   Refrigerator,
-  Shield,
   Sparkles,
   Star,
   Trees,
@@ -290,27 +287,12 @@ export function VillaDetailPage() {
               </ul>
             </section>
 
-            {/* Amenities */}
+            {/* What this place offers */}
             <section className="border-t border-[#E7E3DA] pt-10">
               <h2 className="flex items-center gap-2.5 font-editorial text-3xl text-[#171916]">
                 <Sparkles className="h-6 w-6 text-[#9A5A17]" aria-hidden="true" />
-                Key Amenities
+                What this place offers
               </h2>
-              <div className="mt-5 flex flex-wrap gap-2.5">
-                {villa.amenities.map((amenity) => (
-                  <span
-                    key={amenity}
-                    className="border border-[#E7E3DA] bg-[#FFFFFF] px-4 py-2 text-xs font-medium tracking-[0.06em] uppercase text-[#171916]"
-                  >
-                    {amenity}
-                  </span>
-                ))}
-              </div>
-            </section>
-
-            {/* What this place offers */}
-            <section className="border-t border-[#E7E3DA] pt-10">
-              <h2 className="font-editorial text-3xl text-[#171916]">What this place offers</h2>
               <div className="mt-6 grid gap-x-8 gap-y-4 sm:grid-cols-2">
                 {PLACE_OFFERS.map(({ icon: Icon, label }) => (
                   <div key={label} className="flex items-center gap-3.5 text-sm text-[#171916]">
@@ -318,58 +300,6 @@ export function VillaDetailPage() {
                     <span>{label}</span>
                   </div>
                 ))}
-              </div>
-            </section>
-
-            {/* Rooms & Floors */}
-            <section className="border-t border-[#E7E3DA] pt-10">
-              <h2 className="flex items-center gap-2.5 font-editorial text-3xl text-[#171916]">
-                <Layers className="h-6 w-6 text-[#9A5A17]" aria-hidden="true" />
-                Rooms &amp; Floors
-              </h2>
-              <div className="mt-6 grid gap-4 sm:grid-cols-2">
-                {villa.rooms.map((room) => (
-                  <div key={room.id} className="border border-[#E7E3DA] bg-[#FFFFFF] p-5">
-                    <p className="text-[11px] font-medium tracking-[0.12em] uppercase text-[#858B78]">
-                      {room.floor}
-                    </p>
-                    <h3 className="mt-1 font-editorial text-xl text-[#171916]">{room.name}</h3>
-                    <p className="mt-2 text-sm text-[#343832]">{room.description}</p>
-                    {room.bedConfiguration && (
-                      <p className="mt-2 text-xs font-medium text-[#C6A46A]">
-                        {room.bedConfiguration}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {/* Policies, Check-in, Accessibility & Nearby */}
-            <section className="grid gap-8 border-t border-[#E7E3DA] pt-10 sm:grid-cols-2">
-              <div>
-                <h3 className="flex items-center gap-2 font-editorial text-2xl text-[#171916]">
-                  <Clock className="h-4 w-4 text-[#C6A46A]" aria-hidden="true" />
-                  Arrival &amp; House Rules
-                </h3>
-                <p className="mt-3 text-sm text-[#343832]">
-                  Check-in from <strong>{villa.checkInTime}</strong> · Check-out by{' '}
-                  <strong>{villa.checkOutTime}</strong>
-                </p>
-                <ul className="mt-3 space-y-1.5 text-sm text-[#343832]">
-                  {villa.houseRules.map((rule) => (
-                    <li key={rule}>• {rule}</li>
-                  ))}
-                </ul>
-              </div>
-
-              <div>
-                <h3 className="flex items-center gap-2 font-editorial text-2xl text-[#171916]">
-                  <Shield className="h-4 w-4 text-[#C6A46A]" aria-hidden="true" />
-                  Policies &amp; Accessibility
-                </h3>
-                <p className="mt-3 text-sm text-[#343832]">{villa.cancellationPolicy}</p>
-                <p className="mt-3 text-sm text-[#343832]">{villa.accessibilityNotes}</p>
               </div>
             </section>
 

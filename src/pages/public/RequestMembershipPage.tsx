@@ -9,8 +9,6 @@ import {
   type MembershipTierId,
 } from '@/constants/membership';
 import { getGuestMembership, getGuestSession } from '@/services/api/auth.api';
-import { formatCurrencyGbp } from '@/utils/format';
-import { formatDateDdMmYyyy } from '@/utils/date';
 
 function tierFromParam(value: string | null): MembershipTierId | null {
   return MEMBERSHIP_TIERS.some((t) => t.id === value) ? (value as MembershipTierId) : null;
@@ -78,41 +76,6 @@ export function RequestMembershipPage() {
             immediately on payment, and only one offer applies per booking — offers are never stacked.
           </p>
 
-          {existingMembership && (
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#18271D] bg-[#18271D] px-5 py-4 text-[#F5F0E7] shadow-sm">
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#D5B77A]/20 text-[#FBE8AC]">
-                  <Crown className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#FBE8AC]">
-                      Your Current Membership
-                    </p>
-                    <span className="rounded-full border border-[#D5B77A]/60 bg-[#FAF6EE]/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#FBE8AC]">
-                      {existingMembership.status}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-sm font-medium text-white">
-                    You are in the <strong className="text-[#FBE8AC]">{existingMembership.tierId}</strong> membership (
-                    {formatCurrencyGbp(existingMembership.annualFeeGbp)} / year)
-                  </p>
-                  <p className="mt-0.5 text-xs text-[#F5F0E7]/75">
-                    Reference: <span className="font-mono text-[#FBE8AC]">{existingMembership.reference}</span>
-                    {existingMembership.periodEnd && (
-                      <> · Valid until {formatDateDdMmYyyy(existingMembership.periodEnd)}</>
-                    )}
-                  </p>
-                </div>
-              </div>
-              <Link
-                to={ROUTES.guest.profile}
-                className="inline-flex items-center justify-center border border-[#D5B77A]/70 bg-[#FAF6EE] px-4 py-2 text-xs font-semibold uppercase tracking-[0.12em] text-[#18271D] transition-colors hover:bg-[#FBE8AC]"
-              >
-                View My Profile
-              </Link>
-            </div>
-          )}
         </div>
 
         {/* Membership Tiers & Clear Pricing */}

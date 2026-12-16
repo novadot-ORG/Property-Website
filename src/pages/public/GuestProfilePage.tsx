@@ -268,11 +268,11 @@ export function GuestProfilePage() {
         <section className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-[#EAE0D0] bg-white p-5">
             <p className="text-xs uppercase tracking-wider text-[#9A5A17]">Total Bookings</p>
-            <p className="mt-2 font-editorial text-3xl text-[#241B13]">{stats.totalBookings}</p>
+            <p className="mt-2 font-sans text-3xl font-semibold tabular-nums text-[#241B13]">{stats.totalBookings}</p>
           </div>
           <div className="rounded-2xl border border-[#EAE0D0] bg-white p-5">
             <p className="text-xs uppercase tracking-wider text-[#9A5A17]">Upcoming Stays</p>
-            <p className="mt-2 font-editorial text-3xl text-[#241B13]">{stats.upcomingBookings}</p>
+            <p className="mt-2 font-sans text-3xl font-semibold tabular-nums text-[#241B13]">{stats.upcomingBookings}</p>
           </div>
           <div className="rounded-2xl border border-[#EAE0D0] bg-white p-5">
             <p className="text-xs uppercase tracking-wider text-[#9A5A17]">Total Stay Value</p>

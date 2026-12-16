@@ -216,11 +216,11 @@ export function ManorModals() {
               <p>{ASHBOURNE.fullDescription}</p>
               <div className="grid grid-cols-3 gap-4 border-y border-[#E7E3DA] py-4 text-center">
                 <div>
-                  <p className="font-editorial text-2xl text-[#171916]">{ASHBOURNE.maxGuests}</p>
+                  <p className="font-sans text-2xl font-semibold tabular-nums text-[#171916]">{ASHBOURNE.maxGuests}</p>
                   <p className="text-[11px] uppercase tracking-[0.1em]">Guests</p>
                 </div>
                 <div>
-                  <p className="font-editorial text-2xl text-[#171916]">{ASHBOURNE.bedrooms}</p>
+                  <p className="font-sans text-2xl font-semibold tabular-nums text-[#171916]">{ASHBOURNE.bedrooms}</p>
                   <p className="text-[11px] uppercase tracking-[0.1em]">Suites</p>
                 </div>
                 <div>

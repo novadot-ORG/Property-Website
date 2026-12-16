@@ -1,5 +1,10 @@
 import mysql from 'mysql2/promise';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { existsSync } from 'node:fs';
+
+if (existsSync('.env')) {
+  process.loadEnvFile('.env');
+}
 
 const MYSQL_CONFIG = {
   host: process.env.MYSQL_HOST || '127.0.0.1',

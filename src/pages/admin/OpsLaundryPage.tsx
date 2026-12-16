@@ -308,7 +308,7 @@ export function OpsLaundryPage() {
                 <p className={`text-xs uppercase tracking-wider ${card.alert ? 'text-red-700' : 'text-[#9A5A17]'}`}>
                   {card.label}
                 </p>
-                <p className={`mt-2 font-editorial text-3xl ${card.alert ? 'text-red-700' : 'text-[#241B13]'}`}>
+                <p className={`mt-2 font-sans text-3xl font-semibold tabular-nums ${card.alert ? 'text-red-700' : 'text-[#241B13]'}`}>
                   {card.value}
                 </p>
                 <p className="mt-1 text-xs text-[#5B4632]">{card.sub}</p>

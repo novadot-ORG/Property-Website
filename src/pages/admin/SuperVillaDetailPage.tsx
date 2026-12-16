@@ -437,7 +437,7 @@ export function SuperVillaDetailPage() {
                   <p className="text-xs uppercase tracking-wider text-[#9A5A17]">{card.label}</p>
                   <Icon className="h-4 w-4 text-[#9A5A17]" aria-hidden="true" />
                 </div>
-                <p className="mt-2 font-editorial text-2xl text-[#241B13]">{card.value}</p>
+                <p className="mt-2 font-sans text-2xl font-semibold tabular-nums text-[#241B13]">{card.value}</p>
               </div>
             );
           })}
