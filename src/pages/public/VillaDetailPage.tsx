@@ -4,16 +4,25 @@ import {
   Bath,
   BedDouble,
   Building2,
+  Cctv,
   Check,
   Clock,
   Compass,
   Home,
+  Laptop,
   Layers,
   MapPin,
+  Refrigerator,
   Shield,
   Sparkles,
   Star,
+  Trees,
+  Tv,
   Users,
+  UtensilsCrossed,
+  WashingMachine,
+  Wifi,
+  Wind,
 } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
 import { useVillaBySlug, useVillas } from '@/features/properties/useVillas';
@@ -27,6 +36,19 @@ import {
   getPublicReviews,
   type VillaReviewRecord,
 } from '@/services/api/auth.api';
+
+const PLACE_OFFERS = [
+  { icon: Trees, label: 'Park view' },
+  { icon: UtensilsCrossed, label: 'Kitchen' },
+  { icon: Wifi, label: 'Wifi' },
+  { icon: Laptop, label: 'Dedicated workspace' },
+  { icon: Tv, label: 'TV' },
+  { icon: WashingMachine, label: 'Washing machine' },
+  { icon: Bath, label: 'Bath' },
+  { icon: Wind, label: 'Hairdryer' },
+  { icon: Refrigerator, label: 'Fridge' },
+  { icon: Cctv, label: 'Exterior security cameras on property' },
+] as const;
 
 function Stars({ value, className = 'h-4 w-4' }: { value: number; className?: string }) {
   return (
@@ -282,6 +304,19 @@ export function VillaDetailPage() {
                   >
                     {amenity}
                   </span>
+                ))}
+              </div>
+            </section>
+
+            {/* What this place offers */}
+            <section className="border-t border-[#E7E3DA] pt-10">
+              <h2 className="font-editorial text-3xl text-[#171916]">What this place offers</h2>
+              <div className="mt-6 grid gap-x-8 gap-y-4 sm:grid-cols-2">
+                {PLACE_OFFERS.map(({ icon: Icon, label }) => (
+                  <div key={label} className="flex items-center gap-3.5 text-sm text-[#171916]">
+                    <Icon className="h-5 w-5 shrink-0 text-[#5B4632]" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{label}</span>
+                  </div>
                 ))}
               </div>
             </section>
