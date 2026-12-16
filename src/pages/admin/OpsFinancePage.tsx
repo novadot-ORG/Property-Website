@@ -5,6 +5,8 @@ import {
   adminApi,
   downloadOpsReport,
   getAdminToken,
+  hasAdminPermission,
+  type AdminUser,
   type OpsFinanceData,
   type OpsReportKind,
   type SuperAnalyticsData,
@@ -50,6 +52,10 @@ export function OpsFinancePage() {
   const [paidDrafts, setPaidDrafts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
   const [downloadingKind, setDownloadingKind] = useState<OpsReportKind | null>(null);
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
+
+  const canRecordPayments = hasAdminPermission(currentUser, 'finance', 'edit');
+  const canExportReports = hasAdminPermission(currentUser, 'reports', 'view');
 
   const loadFinance = useCallback(async () => {
     const res = await adminApi.getOpsFinance();
@@ -71,6 +77,7 @@ export function OpsFinancePage() {
           navigate('/admin/operations', { replace: true });
           return;
         }
+        if (!cancelled) setCurrentUser(res.user);
         try {
           await loadFinance();
           if (res.user.roles.some((r) => r.scope === 'super')) {
@@ -292,19 +299,22 @@ export function OpsFinancePage() {
                               type="number"
                               min={0}
                               step="any"
+                              disabled={!canRecordPayments}
                               value={paidDrafts[b.id] ?? String(b.paid_gbp ?? 0)}
                               onChange={(e) => setPaidDrafts((d) => ({ ...d, [b.id]: e.target.value }))}
                               aria-label={`Paid amount for booking ${b.id}`}
-                              className="w-24 rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2 py-1.5 text-xs text-[#241B13]"
+                              className="w-24 rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2 py-1.5 text-xs text-[#241B13] disabled:opacity-60"
                             />
-                            <button
-                              type="button"
-                              disabled={savingId === b.id}
-                              onClick={() => handleRecordPayment(b.id)}
-                              className="whitespace-nowrap rounded-lg bg-[#241B13] px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-[#F4D9A0] disabled:opacity-50"
-                            >
-                              {savingId === b.id ? 'Saving…' : 'Record'}
-                            </button>
+                            {canRecordPayments && (
+                              <button
+                                type="button"
+                                disabled={savingId === b.id}
+                                onClick={() => handleRecordPayment(b.id)}
+                                className="whitespace-nowrap rounded-lg bg-[#241B13] px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-[#F4D9A0] disabled:opacity-50"
+                              >
+                                {savingId === b.id ? 'Saving…' : 'Record'}
+                              </button>
+                            )}
                           </div>
                           <p className="mt-1 text-[11px] text-[#5B4632]">
                             Outstanding: {formatCurrencyGbp(outstanding)}
@@ -328,7 +338,7 @@ export function OpsFinancePage() {
           )}
         </section>
 
-        {isSuperView && (
+        {isSuperView && canExportReports && (
         <section id="reports" className="scroll-mt-28 rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
           <h2 className="font-editorial text-2xl text-[#241B13]">Reports</h2>
           <p className="mt-1 text-xs text-[#5B4632]">Download operational data as CSV spreadsheets.</p>

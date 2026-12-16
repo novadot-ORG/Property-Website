@@ -1,7 +1,14 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Search } from 'lucide-react';
-import { adminApi, getAdminToken, type OpsAuditEntry, type SuperReservation } from '@/services/api/admin.api';
+import {
+  adminApi,
+  getAdminToken,
+  hasAdminPermission,
+  type AdminUser,
+  type OpsAuditEntry,
+  type SuperReservation,
+} from '@/services/api/admin.api';
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy, formatDateTimeDdMmYyyy } from '@/utils/date';
 import { PageHead } from '@/components/common/PageHead';
@@ -43,6 +50,9 @@ export function OpsBookingsPage() {
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
   const [historyByBooking, setHistoryByBooking] = useState<Record<string, OpsAuditEntry[]>>({});
   const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
+
+  const canEditBookings = hasAdminPermission(currentUser, 'reservations', 'edit');
 
   const loadBookings = useCallback(async () => {
     const res = await adminApi.getOpsReservations();
@@ -63,6 +73,7 @@ export function OpsBookingsPage() {
           navigate('/admin/operations', { replace: true });
           return;
         }
+        if (!cancelled) setCurrentUser(res.user);
         try {
           await loadBookings();
         } catch (err) {
@@ -210,7 +221,7 @@ export function OpsBookingsPage() {
           >
             {expandedHistoryId === b.id ? 'Hide History' : 'History'}
           </button>
-          {(b.status === 'Confirmed' || b.status === 'Pending') && (
+          {canEditBookings && (b.status === 'Confirmed' || b.status === 'Pending') && (
             <button
               type="button"
               disabled={actingBookingId === b.id}
@@ -220,7 +231,7 @@ export function OpsBookingsPage() {
               Check In
             </button>
           )}
-          {(b.status === 'Checked-In' || b.status === 'Confirmed') && (
+          {canEditBookings && (b.status === 'Checked-In' || b.status === 'Confirmed') && (
             <button
               type="button"
               disabled={actingBookingId === b.id}

@@ -4,6 +4,8 @@ import { Plus, RefreshCw, Search } from 'lucide-react';
 import {
   adminApi,
   getAdminToken,
+  hasAdminPermission,
+  type AdminUser,
   type OpsPurchaseOrder,
   type OpsSupplier,
 } from '@/services/api/admin.api';
@@ -75,6 +77,27 @@ export function OpsInventoryPage() {
   const [poDraft, setPoDraft] = useState({ supplier_id: '', item_id: '', quantity: '1', total_cost_gbp: '', expected_date: '' });
   const [poError, setPoError] = useState<string | null>(null);
   const [actingPoId, setActingPoId] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
+  const [editingAssetId, setEditingAssetId] = useState<string | null>(null);
+  const [assetEditDraft, setAssetEditDraft] = useState({ name: '', brand: '', model: '', serial_number: '', room_id: '', status: 'WORKING' });
+  const [assetEditError, setAssetEditError] = useState<string | null>(null);
+  const [confirmingDeleteAssetId, setConfirmingDeleteAssetId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<{ id: string; message: string } | null>(null);
+  const [editingSupplierId, setEditingSupplierId] = useState<string | null>(null);
+  const [supplierEditDraft, setSupplierEditDraft] = useState({ name: '', contact_email: '', category: '', lead_time_days: '3' });
+  const [supplierEditError, setSupplierEditError] = useState<string | null>(null);
+  const [confirmingDeleteSupplierId, setConfirmingDeleteSupplierId] = useState<string | null>(null);
+  const [editingPoId, setEditingPoId] = useState<string | null>(null);
+  const [poEditDraft, setPoEditDraft] = useState({ supplier_id: '', item_id: '', quantity: '1', total_cost_gbp: '', expected_date: '' });
+  const [poEditError, setPoEditError] = useState<string | null>(null);
+  const [confirmingDeletePoId, setConfirmingDeletePoId] = useState<string | null>(null);
+
+  const canCreateInventory = hasAdminPermission(currentUser, 'inventory', 'create');
+  const canEditInventory = hasAdminPermission(currentUser, 'inventory', 'edit');
+  const canDeleteInventory = hasAdminPermission(currentUser, 'inventory', 'delete');
+  const canCreateAssets = hasAdminPermission(currentUser, 'assets', 'create');
+  const canEditAssets = hasAdminPermission(currentUser, 'assets', 'edit');
+  const canDeleteAssets = hasAdminPermission(currentUser, 'assets', 'delete');
 
   const loadData = useCallback(async () => {
     const [stockRes, propsRes, assetsRes, suppliersRes, posRes] = await Promise.all([
@@ -106,6 +129,7 @@ export function OpsInventoryPage() {
           navigate('/admin/operations', { replace: true });
           return;
         }
+        if (!cancelled) setCurrentUser(res.user);
         try {
           await loadData();
         } catch (err) {
@@ -374,6 +398,166 @@ export function OpsInventoryPage() {
     }
   };
 
+  const startEditAsset = (asset: OpsAsset) => {
+    setEditingAssetId(asset.id);
+    setConfirmingDeleteAssetId(null);
+    setAssetEditError(null);
+    setAssetEditDraft({
+      name: asset.name,
+      brand: asset.brand ?? '',
+      model: asset.model ?? '',
+      serial_number: asset.serial_number ?? '',
+      room_id: asset.room_id ?? '',
+      status: asset.status,
+    });
+  };
+
+  const handleSaveAssetEdit = async () => {
+    if (!editingAssetId) return;
+    if (!assetEditDraft.name.trim()) {
+      setAssetEditError('Asset name is required.');
+      return;
+    }
+    try {
+      await adminApi.updateAsset(editingAssetId, {
+        name: assetEditDraft.name.trim(),
+        brand: assetEditDraft.brand.trim(),
+        model: assetEditDraft.model.trim(),
+        serial_number: assetEditDraft.serial_number.trim() || null,
+        room_id: assetEditDraft.room_id || null,
+        status: assetEditDraft.status,
+      });
+      setEditingAssetId(null);
+      setAssetEditError(null);
+      await succeed(`Asset updated: ${assetEditDraft.name.trim()}.`);
+    } catch (err) {
+      setAssetEditError(err instanceof Error ? err.message : 'Failed to update asset.');
+    }
+  };
+
+  const handleDeleteAsset = async (asset: OpsAsset) => {
+    setActingAssetId(asset.id);
+    try {
+      await adminApi.deleteAsset(asset.id);
+      setConfirmingDeleteAssetId(null);
+      setDeleteError(null);
+      if (editingAssetId === asset.id) setEditingAssetId(null);
+      await succeed(`Asset deleted: ${asset.name}.`);
+    } catch (err) {
+      setDeleteError({ id: asset.id, message: err instanceof Error ? err.message : 'Failed to delete asset.' });
+      setActingAssetId(null);
+    }
+  };
+
+  const startEditSupplier = (supplier: OpsSupplier) => {
+    setEditingSupplierId(supplier.id);
+    setConfirmingDeleteSupplierId(null);
+    setSupplierEditError(null);
+    setSupplierEditDraft({
+      name: supplier.name,
+      contact_email: supplier.contact_email ?? '',
+      category: supplier.category ?? '',
+      lead_time_days: String(supplier.lead_time_days),
+    });
+  };
+
+  const handleSaveSupplierEdit = async () => {
+    if (!editingSupplierId) return;
+    if (!supplierEditDraft.name.trim()) {
+      setSupplierEditError('Supplier name is required.');
+      return;
+    }
+    const lead = Number(supplierEditDraft.lead_time_days);
+    if (!Number.isInteger(lead) || lead < 0) {
+      setSupplierEditError('Lead time must be 0 or more days.');
+      return;
+    }
+    try {
+      await adminApi.updateOpsSupplier(editingSupplierId, {
+        name: supplierEditDraft.name.trim(),
+        contact_email: supplierEditDraft.contact_email.trim() || null,
+        category: supplierEditDraft.category.trim(),
+        lead_time_days: lead,
+      });
+      setEditingSupplierId(null);
+      setSupplierEditError(null);
+      await succeed(`Supplier updated: ${supplierEditDraft.name.trim()}.`);
+    } catch (err) {
+      setSupplierEditError(err instanceof Error ? err.message : 'Failed to update supplier.');
+    }
+  };
+
+  const handleDeleteSupplier = async (supplier: OpsSupplier) => {
+    try {
+      await adminApi.deleteOpsSupplier(supplier.id);
+      setConfirmingDeleteSupplierId(null);
+      setDeleteError(null);
+      if (editingSupplierId === supplier.id) setEditingSupplierId(null);
+      await succeed(`Supplier deleted: ${supplier.name}.`);
+    } catch (err) {
+      setDeleteError({ id: supplier.id, message: err instanceof Error ? err.message : 'Failed to delete supplier.' });
+    }
+  };
+
+  const startEditPo = (po: OpsPurchaseOrder) => {
+    setEditingPoId(po.id);
+    setConfirmingDeletePoId(null);
+    setPoEditError(null);
+    setPoEditDraft({
+      supplier_id: po.supplier_id,
+      item_id: po.item_id,
+      quantity: String(po.quantity),
+      total_cost_gbp: String(po.total_cost_gbp ?? 0),
+      expected_date: po.expected_date ? po.expected_date.slice(0, 10) : '',
+    });
+  };
+
+  const handleSavePoEdit = async () => {
+    if (!editingPoId) return;
+    if (!poEditDraft.supplier_id || !poEditDraft.item_id) {
+      setPoEditError('Select a supplier and an item.');
+      return;
+    }
+    const quantity = Number(poEditDraft.quantity);
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      setPoEditError('Quantity must be 1 or more.');
+      return;
+    }
+    const total = poEditDraft.total_cost_gbp.trim() === '' ? 0 : Number(poEditDraft.total_cost_gbp);
+    if (!Number.isFinite(total) || total < 0) {
+      setPoEditError('Enter a valid total cost (£).');
+      return;
+    }
+    try {
+      await adminApi.updateOpsPurchaseOrder(editingPoId, {
+        supplier_id: poEditDraft.supplier_id,
+        item_id: poEditDraft.item_id,
+        quantity,
+        total_cost_gbp: total,
+        expected_date: poEditDraft.expected_date || null,
+      });
+      setEditingPoId(null);
+      setPoEditError(null);
+      await succeed(`Purchase order updated: ${editingPoId}.`);
+    } catch (err) {
+      setPoEditError(err instanceof Error ? err.message : 'Failed to update purchase order.');
+    }
+  };
+
+  const handleDeletePo = async (po: OpsPurchaseOrder) => {
+    setActingPoId(po.id);
+    try {
+      await adminApi.deleteOpsPurchaseOrder(po.id);
+      setConfirmingDeletePoId(null);
+      setDeleteError(null);
+      if (editingPoId === po.id) setEditingPoId(null);
+      await succeed(`Purchase order deleted: ${po.id}.`);
+    } catch (err) {
+      setDeleteError({ id: po.id, message: err instanceof Error ? err.message : 'Failed to delete purchase order.' });
+      setActingPoId(null);
+    }
+  };
+
   if (loading) {
     return (
       <div className="mx-auto max-w-7xl px-4 py-16 text-center text-sm text-[#5B4632] sm:px-6 lg:px-8">
@@ -427,19 +611,27 @@ export function OpsInventoryPage() {
         )}
 
         {/* Stock actions */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => { setPanel(panel === 'transfer' ? null : 'transfer'); setPanelError(null); }} className={panelButtonClass('transfer')}>
-            Transfer Stock
-          </button>
-          <button type="button" onClick={() => { setPanel(panel === 'movement' ? null : 'movement'); setPanelError(null); }} className={panelButtonClass('movement')}>
-            Record Movement
-          </button>
-          <button type="button" onClick={() => { setPanel(panel === 'requirement' ? null : 'requirement'); setPanelError(null); }} className={panelButtonClass('requirement')}>
-            Set Room Requirement
-          </button>
-        </div>
+        {(canCreateInventory || canEditInventory) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {canCreateInventory && (
+              <>
+                <button type="button" onClick={() => { setPanel(panel === 'transfer' ? null : 'transfer'); setPanelError(null); }} className={panelButtonClass('transfer')}>
+                  Transfer Stock
+                </button>
+                <button type="button" onClick={() => { setPanel(panel === 'movement' ? null : 'movement'); setPanelError(null); }} className={panelButtonClass('movement')}>
+                  Record Movement
+                </button>
+              </>
+            )}
+            {canEditInventory && (
+              <button type="button" onClick={() => { setPanel(panel === 'requirement' ? null : 'requirement'); setPanelError(null); }} className={panelButtonClass('requirement')}>
+                Set Room Requirement
+              </button>
+            )}
+          </div>
+        )}
 
-        {panel === 'transfer' && (
+        {panel === 'transfer' && canCreateInventory && (
           <div className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <label className={fieldLabelClass}>
@@ -478,7 +670,7 @@ export function OpsInventoryPage() {
           </div>
         )}
 
-        {panel === 'movement' && (
+        {panel === 'movement' && canCreateInventory && (
           <div className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <label className={fieldLabelClass}>
@@ -522,7 +714,7 @@ export function OpsInventoryPage() {
           </div>
         )}
 
-        {panel === 'requirement' && (
+        {panel === 'requirement' && canEditInventory && (
           <div className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <label className={fieldLabelClass}>
@@ -620,15 +812,60 @@ export function OpsInventoryPage() {
         <section id="assets" className="scroll-mt-28 rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-editorial text-2xl text-[#241B13]">Assets ({assets.length})</h2>
-            <button
-              type="button"
-              onClick={() => { setShowAddAsset((v) => !v); setAssetError(null); }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-1.5 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Asset
-            </button>
+            {canCreateAssets && (
+              <button
+                type="button"
+                onClick={() => { setShowAddAsset((v) => !v); setAssetError(null); }}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-1.5 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Asset
+              </button>
+            )}
           </div>
-          {showAddAsset && (
+          {editingAssetId && (
+            <div className="mt-4 rounded-xl border border-[#C8792C]/50 bg-[#FAF6EE] p-4">
+              <p className="text-xs font-medium uppercase tracking-wider text-[#9A5A17]">Editing Asset {editingAssetId}</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <label className={fieldLabelClass}>
+                  Asset Name
+                  <input type="text" value={assetEditDraft.name} onChange={(e) => setAssetEditDraft((d) => ({ ...d, name: e.target.value }))} className={fieldInputClass} />
+                </label>
+                <label className={fieldLabelClass}>
+                  Room (optional)
+                  <select value={assetEditDraft.room_id} onChange={(e) => setAssetEditDraft((d) => ({ ...d, room_id: e.target.value }))} className={fieldSelectClass}>
+                    <option value="">Whole villa</option>
+                    {rooms.filter((r) => r.property_id === assets.find((a) => a.id === editingAssetId)?.property_id).map((room) => (
+                      <option key={room.id} value={room.id}>{room.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className={fieldLabelClass}>
+                  Status
+                  <select value={assetEditDraft.status} onChange={(e) => setAssetEditDraft((d) => ({ ...d, status: e.target.value }))} className={fieldSelectClass}>
+                    {ASSET_STATUSES.map((s) => (<option key={s} value={s}>{s}</option>))}
+                  </select>
+                </label>
+                <label className={fieldLabelClass}>
+                  Brand
+                  <input type="text" value={assetEditDraft.brand} onChange={(e) => setAssetEditDraft((d) => ({ ...d, brand: e.target.value }))} className={fieldInputClass} />
+                </label>
+                <label className={fieldLabelClass}>
+                  Model
+                  <input type="text" value={assetEditDraft.model} onChange={(e) => setAssetEditDraft((d) => ({ ...d, model: e.target.value }))} className={fieldInputClass} />
+                </label>
+                <label className={fieldLabelClass}>
+                  Serial Number
+                  <input type="text" value={assetEditDraft.serial_number} onChange={(e) => setAssetEditDraft((d) => ({ ...d, serial_number: e.target.value }))} className={fieldInputClass} />
+                </label>
+              </div>
+              {assetEditError && <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">{assetEditError}</p>}
+              <div className="mt-3 flex gap-2">
+                <button type="button" onClick={handleSaveAssetEdit} className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]">Save Asset</button>
+                <button type="button" onClick={() => { setEditingAssetId(null); setAssetEditError(null); }} className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">Cancel</button>
+              </div>
+            </div>
+          )}
+          {showAddAsset && canCreateAssets && (
             <div className="mt-4 rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <label className={fieldLabelClass}>
@@ -686,7 +923,8 @@ export function OpsInventoryPage() {
                   <tr className="border-b border-[#EAE0D0] text-[11px] uppercase tracking-wider text-[#5B4632]">
                     <th className="py-3 pr-4">Asset</th>
                     <th className="py-3 pr-4">Villa · Room</th>
-                    <th className="py-3">Status</th>
+                    <th className="py-3 pr-4">Status</th>
+                    <th className="py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EAE0D0]/60">
@@ -702,11 +940,11 @@ export function OpsInventoryPage() {
                         {asset.property_name}
                         {asset.room_name ? ` · ${asset.room_name}` : ''}
                       </td>
-                      <td className="py-3">
+                      <td className="whitespace-nowrap py-3 pr-4">
                         <div className="flex items-center gap-2">
                           <select
                             value={asset.status}
-                            disabled={actingAssetId === asset.id}
+                            disabled={actingAssetId === asset.id || !canEditAssets}
                             onChange={(e) => handleAssetStatus(asset, e.target.value)}
                             aria-label={`Status for ${asset.name}`}
                             className="rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2 py-1.5 text-xs text-[#241B13]"
@@ -715,6 +953,48 @@ export function OpsInventoryPage() {
                           </select>
                           {asset.status !== 'WORKING' && <Badge tone="gold">Attention</Badge>}
                         </div>
+                      </td>
+                      <td className="py-3">
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          {canEditAssets && confirmingDeleteAssetId !== asset.id && (
+                            <button type="button" onClick={() => startEditAsset(asset)} className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
+                              Edit
+                            </button>
+                          )}
+                          {canDeleteAssets &&
+                            (confirmingDeleteAssetId === asset.id ? (
+                              <>
+                                <button type="button" disabled={actingAssetId === asset.id} onClick={() => handleDeleteAsset(asset)} className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white disabled:opacity-50">
+                                  Yes, Delete
+                                </button>
+                                <button type="button" onClick={() => {
+                                        setConfirmingDeleteAssetId(null);
+                                        setDeleteError(null);
+                                      }} className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
+                                  Keep
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteError(null);
+                                  setConfirmingDeleteAssetId(asset.id);
+                                  setEditingAssetId((cur) => (cur === asset.id ? null : cur));
+                                }}
+                                aria-label={`Delete asset ${asset.name}`}
+                                title="Delete asset"
+                                className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                              >
+                                Delete
+                              </button>
+                            ))}
+                        </div>
+                      {deleteError?.id === asset.id && (
+                        <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                          {deleteError.message}
+                        </p>
+                      )}
                       </td>
                     </tr>
                   ))}
@@ -728,15 +1008,45 @@ export function OpsInventoryPage() {
         <section id="suppliers" className="scroll-mt-28 space-y-6 rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-editorial text-2xl text-[#241B13]">Suppliers ({suppliers.length})</h2>
-            <button
-              type="button"
-              onClick={() => { setShowAddSupplier((v) => !v); setSupplierError(null); }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-1.5 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Supplier
-            </button>
+            {canCreateInventory && (
+              <button
+                type="button"
+                onClick={() => { setShowAddSupplier((v) => !v); setSupplierError(null); }}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-1.5 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Supplier
+              </button>
+            )}
           </div>
-          {showAddSupplier && (
+          {editingSupplierId && (
+            <div className="mt-4 rounded-xl border border-[#C8792C]/50 bg-[#FAF6EE] p-4">
+              <p className="text-xs font-medium uppercase tracking-wider text-[#9A5A17]">Editing Supplier {editingSupplierId}</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className={fieldLabelClass}>
+                  Name
+                  <input type="text" value={supplierEditDraft.name} onChange={(e) => setSupplierEditDraft((d) => ({ ...d, name: e.target.value }))} className={fieldInputClass} />
+                </label>
+                <label className={fieldLabelClass}>
+                  Contact Email
+                  <input type="email" value={supplierEditDraft.contact_email} onChange={(e) => setSupplierEditDraft((d) => ({ ...d, contact_email: e.target.value }))} className={fieldInputClass} />
+                </label>
+                <label className={fieldLabelClass}>
+                  Category
+                  <input type="text" value={supplierEditDraft.category} onChange={(e) => setSupplierEditDraft((d) => ({ ...d, category: e.target.value }))} className={fieldInputClass} />
+                </label>
+                <label className={fieldLabelClass}>
+                  Lead Time (days)
+                  <input type="number" min={0} value={supplierEditDraft.lead_time_days} onChange={(e) => setSupplierEditDraft((d) => ({ ...d, lead_time_days: e.target.value }))} className={fieldInputClass} />
+                </label>
+              </div>
+              {supplierEditError && <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">{supplierEditError}</p>}
+              <div className="mt-3 flex gap-2">
+                <button type="button" onClick={handleSaveSupplierEdit} className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]">Save Supplier</button>
+                <button type="button" onClick={() => { setEditingSupplierId(null); setSupplierEditError(null); }} className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">Cancel</button>
+              </div>
+            </div>
+          )}
+          {showAddSupplier && canCreateInventory && (
             <div className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <label className={fieldLabelClass}>
@@ -772,7 +1082,8 @@ export function OpsInventoryPage() {
                   <tr className="border-b border-[#EAE0D0] text-[11px] uppercase tracking-wider text-[#5B4632]">
                     <th className="py-3 pr-4">Supplier</th>
                     <th className="py-3 pr-4">Category</th>
-                    <th className="py-3">Lead Time</th>
+                    <th className="py-3 pr-4">Lead Time</th>
+                    <th className="py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EAE0D0]/60">
@@ -783,7 +1094,49 @@ export function OpsInventoryPage() {
                         <p className="text-xs text-[#5B4632]">{supplier.contact_email || '—'}</p>
                       </td>
                       <td className="py-3 pr-4 text-[#5B4632]">{supplier.category}</td>
-                      <td className="py-3 text-[#5B4632]">{supplier.lead_time_days} day(s)</td>
+                      <td className="whitespace-nowrap py-3 pr-4 text-[#5B4632]">{supplier.lead_time_days} day(s)</td>
+                      <td className="py-3">
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          {canEditInventory && confirmingDeleteSupplierId !== supplier.id && (
+                            <button type="button" onClick={() => startEditSupplier(supplier)} className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
+                              Edit
+                            </button>
+                          )}
+                          {canDeleteInventory &&
+                            (confirmingDeleteSupplierId === supplier.id ? (
+                              <>
+                                <button type="button" onClick={() => handleDeleteSupplier(supplier)} className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white">
+                                  Yes, Delete
+                                </button>
+                                <button type="button" onClick={() => {
+                                        setConfirmingDeleteSupplierId(null);
+                                        setDeleteError(null);
+                                      }} className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
+                                  Keep
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteError(null);
+                                  setConfirmingDeleteSupplierId(supplier.id);
+                                  setEditingSupplierId((cur) => (cur === supplier.id ? null : cur));
+                                }}
+                                aria-label={`Delete supplier ${supplier.name}`}
+                                title="Delete supplier"
+                                className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                              >
+                                Delete
+                              </button>
+                            ))}
+                        </div>
+                      {deleteError?.id === supplier.id && (
+                        <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                          {deleteError.message}
+                        </p>
+                      )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -794,18 +1147,58 @@ export function OpsInventoryPage() {
           <div className="border-t border-[#EAE0D0] pt-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-editorial text-xl text-[#241B13]">Purchase Orders ({purchaseOrders.length})</h3>
-              <button
-                type="button"
-                onClick={() => { setShowAddPo((v) => !v); setPoError(null); }}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-1.5 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
-              >
-                <Plus className="h-3.5 w-3.5" /> New Purchase Order
-              </button>
+              {canCreateInventory && (
+                <button
+                  type="button"
+                  onClick={() => { setShowAddPo((v) => !v); setPoError(null); }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-1.5 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> New Purchase Order
+                </button>
+              )}
             </div>
             <p className="mt-1 text-[11px] text-[#5B4632]">
               Marking an order Delivered adds its quantity to central warehouse stock; Delayed raises an alert.
             </p>
-            {showAddPo && (
+            {editingPoId && (
+              <div className="mt-4 rounded-xl border border-[#C8792C]/50 bg-[#FAF6EE] p-4">
+                <p className="text-xs font-medium uppercase tracking-wider text-[#9A5A17]">Editing Purchase Order {editingPoId}</p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <label className={fieldLabelClass}>
+                    Supplier
+                    <select value={poEditDraft.supplier_id} onChange={(e) => setPoEditDraft((d) => ({ ...d, supplier_id: e.target.value }))} className={fieldSelectClass}>
+                      <option value="">Select supplier</option>
+                      {suppliers.map((s) => (<option key={s.id} value={s.id}>{s.name}</option>))}
+                    </select>
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Item
+                    <select value={poEditDraft.item_id} onChange={(e) => setPoEditDraft((d) => ({ ...d, item_id: e.target.value }))} className={fieldSelectClass}>
+                      <option value="">Select item</option>
+                      {items.map((i) => (<option key={i.item_id} value={i.item_id}>{i.item_name} ({i.unit})</option>))}
+                    </select>
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Quantity
+                    <input type="number" min={1} value={poEditDraft.quantity} onChange={(e) => setPoEditDraft((d) => ({ ...d, quantity: e.target.value }))} className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Total Cost (£)
+                    <input type="number" min={0} step="any" value={poEditDraft.total_cost_gbp} onChange={(e) => setPoEditDraft((d) => ({ ...d, total_cost_gbp: e.target.value }))} className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Expected Date
+                    <DateInput id="po-edit-expected-date" value={poEditDraft.expected_date} onChange={(iso) => setPoEditDraft((d) => ({ ...d, expected_date: iso }))} className={fieldInputClass} />
+                  </label>
+                </div>
+                {poEditError && <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">{poEditError}</p>}
+                <div className="mt-3 flex gap-2">
+                  <button type="button" onClick={handleSavePoEdit} className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]">Save Order</button>
+                  <button type="button" onClick={() => { setEditingPoId(null); setPoEditError(null); }} className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">Cancel</button>
+                </div>
+              </div>
+            )}
+            {showAddPo && canCreateInventory && (
               <div className="mt-4 rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                   <label className={fieldLabelClass}>
@@ -859,7 +1252,8 @@ export function OpsInventoryPage() {
                       <th className="py-3 pr-4">Qty</th>
                       <th className="py-3 pr-4">Total</th>
                       <th className="py-3 pr-4">Expected</th>
-                      <th className="py-3">Status</th>
+                      <th className="py-3 pr-4">Status</th>
+                      <th className="py-3">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EAE0D0]/60">
@@ -873,16 +1267,58 @@ export function OpsInventoryPage() {
                         <td className="py-3 pr-4 text-[#5B4632]">{po.quantity}</td>
                         <td className="whitespace-nowrap py-3 pr-4 font-medium text-[#241B13]">{formatCurrencyGbp(po.total_cost_gbp)}</td>
                         <td className="py-3 pr-4 text-[#5B4632]">{formatDateDdMmYyyy(po.expected_date)}</td>
-                        <td className="py-3">
+                        <td className="whitespace-nowrap py-3 pr-4">
                           <select
                             value={po.status}
-                            disabled={actingPoId === po.id}
+                            disabled={actingPoId === po.id || !canEditInventory}
                             onChange={(e) => handlePoStatus(po, e.target.value)}
                             aria-label={`Status for purchase order ${po.id}`}
                             className="rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2 py-1.5 text-xs text-[#241B13]"
                           >
                             {PO_STATUSES.map((s) => (<option key={s} value={s}>{s}</option>))}
                           </select>
+                        </td>
+                        <td className="py-3">
+                          <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            {canEditInventory && confirmingDeletePoId !== po.id && (
+                              <button type="button" onClick={() => startEditPo(po)} className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
+                                Edit
+                              </button>
+                            )}
+                            {canDeleteInventory &&
+                              (confirmingDeletePoId === po.id ? (
+                                <>
+                                  <button type="button" disabled={actingPoId === po.id} onClick={() => handleDeletePo(po)} className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white disabled:opacity-50">
+                                    Yes, Delete
+                                  </button>
+                                  <button type="button" onClick={() => {
+                                        setConfirmingDeletePoId(null);
+                                        setDeleteError(null);
+                                      }} className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
+                                    Keep
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteError(null);
+                                    setConfirmingDeletePoId(po.id);
+                                    setEditingPoId((cur) => (cur === po.id ? null : cur));
+                                  }}
+                                  aria-label={`Delete purchase order ${po.id}`}
+                                  title="Delete purchase order"
+                                  className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                                >
+                                  Delete
+                                </button>
+                              ))}
+                          </div>
+                        {deleteError?.id === po.id && (
+                          <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                            {deleteError.message}
+                          </p>
+                        )}
                         </td>
                       </tr>
                     ))}

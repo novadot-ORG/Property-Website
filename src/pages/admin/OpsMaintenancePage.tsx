@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw, Search } from 'lucide-react';
-import { adminApi, getAdminToken, type SuperUser } from '@/services/api/admin.api';
+import { adminApi, getAdminToken, hasAdminPermission, type AdminUser, type SuperUser } from '@/services/api/admin.api';
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy } from '@/utils/date';
 import { PageHead } from '@/components/common/PageHead';
@@ -55,6 +55,26 @@ export function OpsMaintenancePage() {
   });
   const [addError, setAddError] = useState<string | null>(null);
   const [actingRequestId, setActingRequestId] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
+  const [editingRequestId, setEditingRequestId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState({
+    room_id: '',
+    title: '',
+    category: 'General',
+    description: '',
+    priority: 'HIGH',
+    status: 'Open',
+    assigned_to: '',
+    estimated_cost_gbp: '',
+    due_date: '',
+  });
+  const [editError, setEditError] = useState<string | null>(null);
+  const [confirmingDeleteRequestId, setConfirmingDeleteRequestId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<{ id: string; message: string } | null>(null);
+
+  const canCreateMaintenance = hasAdminPermission(currentUser, 'maintenance', 'create');
+  const canEditMaintenance = hasAdminPermission(currentUser, 'maintenance', 'edit');
+  const canDeleteMaintenance = hasAdminPermission(currentUser, 'maintenance', 'delete');
 
   const loadData = useCallback(async () => {
     const [maintRes, propsRes, staffRes] = await Promise.all([
@@ -82,6 +102,7 @@ export function OpsMaintenancePage() {
           navigate('/admin/operations', { replace: true });
           return;
         }
+        if (!cancelled) setCurrentUser(res.user);
         try {
           await loadData();
         } catch (err) {
@@ -131,6 +152,76 @@ export function OpsMaintenancePage() {
     } catch (err) {
       setBanner(null);
       setError(err instanceof Error ? err.message : 'Failed to update maintenance request.');
+    } finally {
+      setActingRequestId(null);
+    }
+  };
+
+  const editingRequest = requests.find((r) => r.id === editingRequestId) ?? null;
+  const roomsForEditRequest = editingRequest ? rooms.filter((room) => room.property_id === editingRequest.property_id) : [];
+
+  const startEditRequest = (request: OpsMaintenanceRequest) => {
+    setEditingRequestId(request.id);
+    setConfirmingDeleteRequestId(null);
+    setEditError(null);
+    setEditDraft({
+      room_id: request.room_id ?? '',
+      title: request.title,
+      category: request.category,
+      description: request.description ?? '',
+      priority: request.priority,
+      status: request.status,
+      assigned_to: request.assigned_to ?? '',
+      estimated_cost_gbp: String(request.estimated_cost_gbp ?? 0),
+      due_date: request.due_date ? request.due_date.slice(0, 10) : '',
+    });
+  };
+
+  const handleSaveRequestEdit = async () => {
+    if (!editingRequestId) return;
+    if (!editDraft.title.trim()) {
+      setEditError('Title is required.');
+      return;
+    }
+    const cost = editDraft.estimated_cost_gbp.trim() === '' ? 0 : Number(editDraft.estimated_cost_gbp);
+    if (!Number.isFinite(cost) || cost < 0) {
+      setEditError('Enter a valid estimated cost (£).');
+      return;
+    }
+    try {
+      await adminApi.updateMaintenance(editingRequestId, {
+        title: editDraft.title.trim(),
+        description: editDraft.description.trim() || null,
+        category: editDraft.category,
+        priority: editDraft.priority,
+        status: editDraft.status,
+        room_id: editDraft.room_id || null,
+        assigned_to: editDraft.assigned_to || null,
+        estimated_cost_gbp: cost,
+        due_date: editDraft.due_date || null,
+      });
+      setBanner(`Maintenance request updated: ${editDraft.title.trim()}.`);
+      setError(null);
+      setEditingRequestId(null);
+      setEditError(null);
+      await loadData();
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Failed to update maintenance request.');
+    }
+  };
+
+  const handleDeleteRequest = async (request: OpsMaintenanceRequest) => {
+    setActingRequestId(request.id);
+    try {
+      await adminApi.deleteMaintenance(request.id);
+      setConfirmingDeleteRequestId(null);
+      setDeleteError(null);
+      if (editingRequestId === request.id) setEditingRequestId(null);
+      setBanner(`Maintenance request deleted: ${request.title}.`);
+      setError(null);
+      await loadData();
+    } catch (err) {
+      setDeleteError({ id: request.id, message: err instanceof Error ? err.message : 'Failed to delete maintenance request.' });
     } finally {
       setActingRequestId(null);
     }
@@ -206,16 +297,18 @@ export function OpsMaintenancePage() {
             >
               <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowAddRequest((v) => !v);
-                setAddError(null);
-              }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
-            >
-              <Plus className="h-3.5 w-3.5" /> New Request
-            </button>
+            {canCreateMaintenance && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddRequest((v) => !v);
+                  setAddError(null);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
+              >
+                <Plus className="h-3.5 w-3.5" /> New Request
+              </button>
+            )}
           </div>
         </div>
 
@@ -230,7 +323,76 @@ export function OpsMaintenancePage() {
           </div>
         )}
 
-        {showAddRequest && (
+        {editingRequestId && editingRequest && (
+          <div className="rounded-xl border border-[#C8792C]/50 bg-[#FAF6EE] p-4">
+            <p className="text-xs font-medium uppercase tracking-wider text-[#9A5A17]">
+              Editing Request {editingRequestId} · {editingRequest.property_name}
+            </p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className={fieldLabelClass}>
+                Room (optional)
+                <select value={editDraft.room_id} onChange={(e) => setEditDraft((d) => ({ ...d, room_id: e.target.value }))} className={fieldSelectClass}>
+                  <option value="">Whole villa</option>
+                  {roomsForEditRequest.map((room) => (
+                    <option key={room.id} value={room.id}>{room.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Title
+                <input type="text" value={editDraft.title} onChange={(e) => setEditDraft((d) => ({ ...d, title: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Category
+                <select value={editDraft.category} onChange={(e) => setEditDraft((d) => ({ ...d, category: e.target.value }))} className={fieldSelectClass}>
+                  {CATEGORIES.map((c) => (<option key={c} value={c}>{c}</option>))}
+                </select>
+              </label>
+              <label className={fieldLabelClass + ' sm:col-span-2'}>
+                Description
+                <input type="text" value={editDraft.description} onChange={(e) => setEditDraft((d) => ({ ...d, description: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Priority
+                <select value={editDraft.priority} onChange={(e) => setEditDraft((d) => ({ ...d, priority: e.target.value }))} className={fieldSelectClass}>
+                  {PRIORITIES.map((p) => (<option key={p} value={p}>{p}</option>))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Status
+                <select value={editDraft.status} onChange={(e) => setEditDraft((d) => ({ ...d, status: e.target.value }))} className={fieldSelectClass}>
+                  {MAINTENANCE_STATUSES.map((s) => (<option key={s} value={s}>{s}</option>))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Assigned To
+                <select value={editDraft.assigned_to} onChange={(e) => setEditDraft((d) => ({ ...d, assigned_to: e.target.value }))} className={fieldSelectClass}>
+                  <option value="">Unassigned</option>
+                  {staff.filter((s) => s.is_active === 1).map((s) => (
+                    <option key={s.id} value={s.id}>{s.full_name} ({s.department || 'Staff'})</option>
+                  ))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Estimated Cost (£)
+                <input type="number" min={0} step="any" value={editDraft.estimated_cost_gbp} onChange={(e) => setEditDraft((d) => ({ ...d, estimated_cost_gbp: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Due Date
+                <DateInput id="maintenance-edit-due-date" value={editDraft.due_date} onChange={(iso) => setEditDraft((d) => ({ ...d, due_date: iso }))} className={fieldInputClass} />
+              </label>
+            </div>
+            {editError && (
+              <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">{editError}</p>
+            )}
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={handleSaveRequestEdit} className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]">Save Request</button>
+              <button type="button" onClick={() => { setEditingRequestId(null); setEditError(null); }} className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">Cancel</button>
+            </div>
+          </div>
+        )}
+
+        {showAddRequest && canCreateMaintenance && (
           <div className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <label className={fieldLabelClass}>
@@ -423,7 +585,8 @@ export function OpsMaintenancePage() {
                     <th className="py-3 pr-4">Assigned To</th>
                     <th className="py-3 pr-4">Est. Cost</th>
                     <th className="py-3 pr-4">Due</th>
-                    <th className="py-3">Status</th>
+                    <th className="py-3 pr-4">Status</th>
+                    <th className="py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EAE0D0]/60">
@@ -448,10 +611,10 @@ export function OpsMaintenancePage() {
                         {formatCurrencyGbp(Number(r.estimated_cost_gbp ?? 0))}
                       </td>
                       <td className="py-3 pr-4 whitespace-nowrap text-[#5B4632]">{formatDateDdMmYyyy(r.due_date)}</td>
-                      <td className="py-3">
+                      <td className="whitespace-nowrap py-3 pr-4">
                         <select
                           value={r.status}
-                          disabled={actingRequestId === r.id}
+                          disabled={actingRequestId === r.id || !canEditMaintenance}
                           onChange={(e) => handleStatusChange(r, e.target.value)}
                           aria-label={`Status for ${r.title}`}
                           className="rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2 py-1.5 text-xs text-[#241B13]"
@@ -462,6 +625,48 @@ export function OpsMaintenancePage() {
                             </option>
                           ))}
                         </select>
+                      </td>
+                      <td className="py-3">
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          {canEditMaintenance && confirmingDeleteRequestId !== r.id && (
+                            <button type="button" onClick={() => startEditRequest(r)} className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
+                              Edit
+                            </button>
+                          )}
+                          {canDeleteMaintenance &&
+                            (confirmingDeleteRequestId === r.id ? (
+                              <>
+                                <button type="button" disabled={actingRequestId === r.id} onClick={() => handleDeleteRequest(r)} className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white disabled:opacity-50">
+                                  Yes, Delete
+                                </button>
+                                <button type="button" onClick={() => {
+                                        setConfirmingDeleteRequestId(null);
+                                        setDeleteError(null);
+                                      }} className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
+                                  Keep
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteError(null);
+                                  setConfirmingDeleteRequestId(r.id);
+                                  setEditingRequestId((cur) => (cur === r.id ? null : cur));
+                                }}
+                                aria-label={`Delete maintenance request ${r.title}`}
+                                title="Delete request"
+                                className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                              >
+                                Delete
+                              </button>
+                            ))}
+                        </div>
+                      {deleteError?.id === r.id && (
+                        <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                          {deleteError.message}
+                        </p>
+                      )}
                       </td>
                     </tr>
                   ))}

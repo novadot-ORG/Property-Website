@@ -17,7 +17,8 @@ export function SettingsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-  const [profileDraft, setProfileDraft] = useState({ full_name: '', mobile: '', department: '' });
+  const [profileDraft, setProfileDraft] = useState({ full_name: '', email: '', mobile: '', department: '' });
+  const [profileConfirmPassword, setProfileConfirmPassword] = useState('');
   const [passwordDraft, setPasswordDraft] = useState({
     current_password: '',
     new_password: '',
@@ -41,6 +42,7 @@ export function SettingsPage() {
         setUser(fullUser);
         setProfileDraft({
           full_name: fullUser.full_name,
+          email: fullUser.email,
           mobile: fullUser.mobile ?? '',
           department: fullUser.department ?? '',
         });
@@ -57,6 +59,7 @@ export function SettingsPage() {
   }, [navigate]);
 
   const handleSaveProfile = async () => {
+    if (!user) return;
     if (!profileDraft.full_name.trim()) {
       setBanner(null);
       setError('Full name is required.');
@@ -65,18 +68,34 @@ export function SettingsPage() {
     const mobile = profileDraft.mobile.trim();
     if (mobile && !/^[+0-9][0-9\s\-()]{6,19}$/.test(mobile)) {
       setBanner(null);
-      setError('Enter a valid mobile number, or leave it blank.');
+      setError('Enter a valid mobile number, or leave it blank to clear it.');
+      return;
+    }
+    const cleanEmail = profileDraft.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setBanner(null);
+      setError('Enter a valid email address.');
+      return;
+    }
+    const emailChanged = cleanEmail !== user.email.trim().toLowerCase();
+    if (emailChanged && !profileConfirmPassword) {
+      setBanner(null);
+      setError('Enter your current password to change your email.');
       return;
     }
     setSavingProfile(true);
     try {
       const res = await adminApi.updateMyProfile({
         full_name: profileDraft.full_name.trim(),
+        email: cleanEmail,
         mobile,
         department: profileDraft.department.trim(),
+        ...(emailChanged ? { current_password: profileConfirmPassword } : {}),
       });
       setUser(res.user as AdminUserWithMobile);
-      setBanner('Profile updated.');
+      setProfileDraft((d) => ({ ...d, email: res.user.email }));
+      setProfileConfirmPassword('');
+      setBanner(emailChanged ? 'Profile updated — sign in with your new email next time.' : 'Profile updated.');
       setError(null);
     } catch (err) {
       setBanner(null);
@@ -158,9 +177,14 @@ export function SettingsPage() {
             </label>
             <label className={fieldLabelClass}>
               Email
-              <input type="email" value={user.email} disabled className={fieldInputClass + ' opacity-60'} />
+              <input
+                type="email"
+                value={profileDraft.email}
+                onChange={(e) => setProfileDraft((d) => ({ ...d, email: e.target.value }))}
+                className={fieldInputClass}
+              />
               <span className="mt-1 block text-[10px] font-normal normal-case tracking-normal text-[#5B4632]">
-                Email is your sign-in identity and cannot be changed here.
+                Used to sign in. Changing it requires your current password.
               </span>
             </label>
             <label className={fieldLabelClass}>
@@ -172,7 +196,22 @@ export function SettingsPage() {
                 placeholder="+44 ..."
                 className={fieldInputClass}
               />
+              <span className="mt-1 block text-[10px] font-normal normal-case tracking-normal text-[#5B4632]">
+                Leave blank and save to clear.
+              </span>
             </label>
+            {profileDraft.email.trim().toLowerCase() !== user.email.trim().toLowerCase() && (
+              <label className={fieldLabelClass}>
+                Current Password (confirm email change)
+                <input
+                  type="password"
+                  value={profileConfirmPassword}
+                  onChange={(e) => setProfileConfirmPassword(e.target.value)}
+                  placeholder="Your current password"
+                  className={fieldInputClass}
+                />
+              </label>
+            )}
             <label className={fieldLabelClass}>
               Department
               <input

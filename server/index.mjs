@@ -1,7 +1,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { db, hashPassword, initDatabase, verifyPassword, withTransaction } from './db.mjs';
-import { authenticateRequest, getUserWithRoles, hasScope, revokeToken, signToken } from './auth.mjs';
+import { authenticateRequest, can, getUserWithRoles, hasScope, revokeToken, signToken } from './auth.mjs';
 
 await initDatabase();
 
@@ -39,34 +39,31 @@ function readBody(req) {
 const PERMISSION_CATALOG = [
   ['dashboard', 'view'],
   ['reservations', 'view'], ['reservations', 'create'], ['reservations', 'edit'], ['reservations', 'delete'],
-  ['guests', 'view'], ['guests', 'edit'],
-  ['rooms', 'view'], ['rooms', 'edit'],
-  ['housekeeping', 'view'], ['housekeeping', 'edit'],
-  ['laundry', 'view'], ['laundry', 'create'], ['laundry', 'edit'],
-  ['maintenance', 'view'], ['maintenance', 'create'], ['maintenance', 'edit'],
-  ['inventory', 'view'], ['inventory', 'create'], ['inventory', 'edit'],
-  ['assets', 'view'], ['assets', 'create'], ['assets', 'edit'],
+  ['guests', 'view'], ['guests', 'edit'], ['guests', 'delete'],
+  ['rooms', 'view'], ['rooms', 'create'], ['rooms', 'edit'], ['rooms', 'delete'],
+  ['housekeeping', 'view'], ['housekeeping', 'create'], ['housekeeping', 'edit'], ['housekeeping', 'delete'],
+  ['laundry', 'view'], ['laundry', 'create'], ['laundry', 'edit'], ['laundry', 'delete'],
+  ['maintenance', 'view'], ['maintenance', 'create'], ['maintenance', 'edit'], ['maintenance', 'delete'],
+  ['inventory', 'view'], ['inventory', 'create'], ['inventory', 'edit'], ['inventory', 'delete'],
+  ['assets', 'view'], ['assets', 'create'], ['assets', 'edit'], ['assets', 'delete'],
+  ['alerts', 'view'], ['alerts', 'edit'], ['alerts', 'delete'],
+  ['tasks', 'view'], ['tasks', 'create'], ['tasks', 'edit'], ['tasks', 'delete'],
   ['finance', 'view'], ['finance', 'edit'],
   ['reports', 'view'],
   ['users', 'view'], ['users', 'create'], ['users', 'edit'], ['users', 'delete'],
-  ['cms', 'view'], ['cms', 'create'], ['cms', 'edit'],
+  ['cms', 'view'], ['cms', 'create'], ['cms', 'edit'], ['cms', 'delete'],
   ['analytics', 'view'],
   ['audit', 'view'],
   ['settings', 'edit'],
 ];
 
+function opsRoleGranted(perm) {
+  if (['users', 'cms', 'analytics', 'audit'].includes(perm.module)) return false;
+  if (perm.module === 'reservations' && (perm.action === 'create' || perm.action === 'delete')) return false;
+  return true;
+}
+
 async function ensurePermissionsSeeded() {
-  const count = (await db.prepare('SELECT COUNT(*) as c FROM Permissions').get()).c;
-  if (count > 0) {
-    // Reconcile with actual endpoint enforcement: operations-scope roles must not
-    // hold reservations create/delete or any users permissions (Super-only APIs).
-    await db.prepare(
-      `DELETE FROM RolePermissions
-       WHERE permission_id IN (SELECT id FROM Permissions WHERE action = 'delete' OR module = 'users' OR (module = 'reservations' AND action = 'create'))
-         AND role_id IN (SELECT id FROM Roles WHERE scope = 'operations')`
-    ).run();
-    return;
-  }
   await withTransaction(async () => {
     const insertPerm = db.prepare('INSERT OR IGNORE INTO Permissions (id, module, action) VALUES (?, ?, ?)');
     for (const [module, action] of PERMISSION_CATALOG) {
@@ -77,15 +74,21 @@ async function ensurePermissionsSeeded() {
     const insertRolePerm = db.prepare('INSERT OR IGNORE INTO RolePermissions (role_id, permission_id) VALUES (?, ?)');
     for (const role of roles) {
       for (const perm of permissions) {
-        const granted =
-          role.scope === 'super'
-            ? true
-            : !['users', 'cms', 'analytics', 'audit'].includes(perm.module) && perm.action !== 'delete';
+        const granted = role.scope === 'super' ? true : opsRoleGranted(perm);
         if (granted) await insertRolePerm.run(role.id, perm.id);
       }
     }
+    // Reconcile: operations roles must never hold Super-only grants.
+    await db.prepare(
+      `DELETE FROM RolePermissions
+       WHERE role_id IN (SELECT id FROM Roles WHERE scope = 'operations')
+         AND permission_id IN (SELECT id FROM Permissions WHERE module IN ('users', 'cms', 'analytics', 'audit')
+           OR (module = 'reservations' AND action IN ('create', 'delete')))`
+    ).run();
   });
 }
+
+await ensurePermissionsSeeded();
 
 function shiftDateTimeIso(dateStr, timeStr, deltaHours) {
   const [y, m, d] = String(dateStr || '').split('-').map(Number);
@@ -233,12 +236,13 @@ async function createCheckoutTurnoverTask(propertyId, checkoutDate, checkoutTime
     'Essential Kit Replacement',
     'Final Inspection',
   ];
+  const hkAssignee = await resolveAssignee('usr-hk', null);
   let firstId = null;
   for (const taskType of workTypes) {
     const id = `HK-${crypto.randomUUID().slice(0, 6)}`;
     await db.prepare(
-      "INSERT INTO HousekeepingTasks (id, property_id, room_id, task_type, status, assigned_to, due_date) VALUES (?, ?, ?, ?, 'Pending', 'usr-hk', ?)"
-    ).run(id, propertyId, room.id, taskType, workStart);
+      "INSERT INTO HousekeepingTasks (id, property_id, room_id, task_type, status, assigned_to, due_date) VALUES (?, ?, ?, ?, 'Pending', ?, ?)"
+    ).run(id, propertyId, room.id, taskType, hkAssignee, workStart);
     if (!firstId) firstId = id;
   }
   // Room clothes/towels from this room go to laundry as a Dirty record when a requirement quantity is known.
@@ -265,9 +269,14 @@ async function createArrivalPreparationTask(propertyId, checkInDate, checkInTime
   // Pre-arrival inspection is due 1 hour before the guest's check-in time.
   const dueDateTime = shiftDateTimeIso(checkInDate, checkInTime || '15:00', -1);
   await db.prepare(
-    "INSERT INTO HousekeepingTasks (id, property_id, room_id, task_type, status, assigned_to, due_date) VALUES (?, ?, ?, 'Arrival Preparation', 'Pending', 'usr-hk', ?)"
-  ).run(id, propertyId, room.id, dueDateTime);
+    "INSERT INTO HousekeepingTasks (id, property_id, room_id, task_type, status, assigned_to, due_date) VALUES (?, ?, ?, 'Arrival Preparation', 'Pending', ?, ?)"
+  ).run(id, propertyId, room.id, await resolveAssignee('usr-hk', null), dueDateTime);
   return id;
+}
+
+async function resolveAssignee(preferredId, fallbackId) {
+  if (preferredId && await db.prepare('SELECT id FROM Users WHERE id = ?').get(preferredId)) return preferredId;
+  return fallbackId || null;
 }
 
 async function logAudit(userId, action, entityType, entityId, details, opts = {}) {
@@ -364,12 +373,31 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/auth/me' && req.method === 'PATCH') {
       const authUser = await authenticateRequest(req);
       if (!authUser) return sendJson(res, 401, { error: 'Unauthorized' });
-      const { full_name, mobile, department, current_password, new_password } = await readBody(req);
+      const { full_name, email, mobile, department, current_password, new_password } = await readBody(req);
       if (mobile !== undefined && String(mobile).trim() && !/^[+0-9][0-9\s\-()]{6,19}$/.test(String(mobile).trim())) {
         return sendJson(res, 400, { error: 'Enter a valid mobile number' });
       }
+      if (full_name !== undefined && !String(full_name).trim()) {
+        return sendJson(res, 400, { error: 'Full name is required' });
+      }
       const account = await db.prepare('SELECT * FROM Users WHERE id = ?').get(authUser.id);
       if (!account) return sendJson(res, 404, { error: 'User not found' });
+      // Email change: validate, keep unique, and require the current password.
+      let cleanEmail = account.email;
+      if (email !== undefined) {
+        cleanEmail = String(email).trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+          return sendJson(res, 400, { error: 'Please enter a valid email address' });
+        }
+        if (cleanEmail !== account.email) {
+          if (await db.prepare('SELECT id FROM Users WHERE email = ? AND id != ?').get(cleanEmail, authUser.id)) {
+            return sendJson(res, 409, { error: 'An account with this email already exists' });
+          }
+          if (!current_password || !verifyPassword(String(current_password), account.password_hash)) {
+            return sendJson(res, 400, { error: 'Enter your current password to change your email' });
+          }
+        }
+      }
       let newHash = null;
       if (new_password !== undefined && String(new_password).length > 0) {
         if (!current_password || !verifyPassword(String(current_password), account.password_hash)) {
@@ -380,19 +408,36 @@ const server = http.createServer(async (req, res) => {
         }
         newHash = hashPassword(String(new_password));
       }
+      // Provided fields are set exactly as sent (blank mobile/department clears
+      // the value); omitted fields keep their current values.
       await db.prepare(
         `UPDATE Users
-         SET full_name = COALESCE(?, full_name), mobile = COALESCE(?, mobile),
-             department = COALESCE(?, department), password_hash = COALESCE(?, password_hash)
+         SET full_name = CASE WHEN ? THEN ? ELSE full_name END,
+             email = ?,
+             mobile = CASE WHEN ? THEN ? ELSE mobile END,
+             department = CASE WHEN ? THEN ? ELSE department END,
+             password_hash = COALESCE(?, password_hash)
          WHERE id = ?`
       ).run(
-        full_name !== undefined ? String(full_name).trim() || null : null,
+        full_name !== undefined ? 1 : 0,
+        full_name !== undefined ? String(full_name).trim() : null,
+        cleanEmail,
+        mobile !== undefined ? 1 : 0,
         mobile !== undefined ? String(mobile).trim() || null : null,
+        department !== undefined ? 1 : 0,
         department !== undefined ? String(department).trim() || null : null,
         newHash,
         authUser.id
       );
-      await logAudit(authUser.id, 'PROFILE_UPDATE', 'User', authUser.id, 'Updated own profile');
+      await logAudit(authUser.id, 'PROFILE_UPDATE', 'User', authUser.id, 'Updated own profile', {
+        previousValue: JSON.stringify({ full_name: account.full_name, email: account.email, mobile: account.mobile, department: account.department }),
+        newValue: JSON.stringify({
+          full_name: full_name !== undefined ? String(full_name).trim() : account.full_name,
+          email: cleanEmail,
+          mobile: mobile !== undefined ? String(mobile).trim() || null : account.mobile,
+          department: department !== undefined ? String(department).trim() || null : account.department,
+        }),
+      });
       return sendJson(res, 200, { ok: true, user: await getUserWithRoles(authUser.id) });
     }
 
@@ -856,6 +901,30 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 403, { error: 'This villa is not assigned to your account.' });
         return true;
       };
+      const denyNoPerm = async (module, action) => {
+        if (can(user, module, action)) return false;
+        await logAudit(user.id, 'ACCESS_DENIED', 'Permission', pathname, `Missing permission ${module}.${action}`, {
+          villaId: assignedVillaId || undefined,
+        });
+        sendJson(res, 403, { error: `You do not have permission to ${action} ${module}.` });
+        return true;
+      };
+      const guardGuestScope = async (guestId, { allowUnlinked = false } = {}) => {
+        if (isSuperAccount) return false;
+        const row = await db
+          .prepare('SELECT property_id FROM Reservations WHERE guest_id = ? LIMIT 1')
+          .get(guestId);
+        if (!row) {
+          // No bookings anywhere: nothing to scope against. Deletes are allowed
+          // (the record can only be reached from a scoped list); edits are not.
+          if (allowUnlinked) return false;
+          sendJson(res, 403, { error: 'This guest is not linked to your assigned villa.' });
+          return true;
+        }
+        if (allowedVillaIds.includes(row.property_id)) return false;
+        sendJson(res, 403, { error: 'This guest is not linked to your assigned villa.' });
+        return true;
+      };
 
       // ================= OPERATIONS ADMIN =================
       if (pathname === '/api/ops/dashboard' && req.method === 'GET') {
@@ -925,6 +994,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/rooms' && req.method === 'POST') {
+        if (await denyNoPerm('rooms', 'create')) return;
         const { property_id, name, room_type, max_occupancy, cleaning_status } = await readBody(req);
         if (!property_id || !name || !room_type) {
           return sendJson(res, 400, { error: 'property_id, name, and room_type are required' });
@@ -960,19 +1030,72 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname.startsWith('/api/ops/rooms/') && req.method === 'PATCH') {
+        if (await denyNoPerm('rooms', 'edit')) return;
         const roomId = pathname.split('/').pop();
-        const { cleaning_status, inventory_status, maintenance_status } = await readBody(req);
+        const body = await readBody(req);
+        const { cleaning_status, inventory_status, maintenance_status, name, room_type, max_occupancy } = body;
         const existingRoom = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(roomId);
         if (!existingRoom) return sendJson(res, 404, { error: 'Room not found' });
         if (denyWrongVilla(existingRoom.property_id)) return;
+        if (name !== undefined && !String(name).trim()) return sendJson(res, 400, { error: 'Room name is required' });
+        if (room_type !== undefined && !String(room_type).trim()) return sendJson(res, 400, { error: 'Room type is required' });
+        if (max_occupancy !== undefined && (!Number.isInteger(Number(max_occupancy)) || Number(max_occupancy) < 1)) {
+          return sendJson(res, 400, { error: 'Max occupancy must be 1 or more' });
+        }
+        if (cleaning_status !== undefined && !['Pending', 'Assigned', 'Cleaning Started', 'Cleaning Completed', 'Inspection Pending', 'Inspection Failed', 'Approved', 'Room Ready'].includes(cleaning_status)) {
+          return sendJson(res, 400, { error: 'Invalid cleaning status' });
+        }
+        if (inventory_status !== undefined && !['Healthy', 'Low', 'Critical'].includes(inventory_status)) {
+          return sendJson(res, 400, { error: 'Invalid inventory status' });
+        }
+        if (maintenance_status !== undefined && !['Healthy', 'Minor Fault', 'Under Maintenance', 'Out of Service'].includes(maintenance_status)) {
+          return sendJson(res, 400, { error: 'Invalid maintenance status' });
+        }
         await db.prepare(
           `UPDATE Rooms
            SET cleaning_status = COALESCE(?, cleaning_status),
                inventory_status = COALESCE(?, inventory_status),
-               maintenance_status = COALESCE(?, maintenance_status)
+               maintenance_status = COALESCE(?, maintenance_status),
+               name = COALESCE(?, name),
+               room_type = COALESCE(?, room_type),
+               max_occupancy = COALESCE(?, max_occupancy)
            WHERE id = ?`
-        ).run(cleaning_status ?? null, inventory_status ?? null, maintenance_status ?? null, roomId);
-        await logAudit(user.id, 'ROOM_UPDATE', 'Room', roomId, `Updated room ${roomId}`);
+        ).run(
+          cleaning_status ?? null,
+          inventory_status ?? null,
+          maintenance_status ?? null,
+          name !== undefined ? String(name).trim() : null,
+          room_type !== undefined ? String(room_type).trim() : null,
+          max_occupancy !== undefined ? Number(max_occupancy) : null,
+          roomId
+        );
+        await logAudit(user.id, 'ROOM_UPDATE', 'Room', roomId, `Updated room ${existingRoom.name}`, {
+          villaId: existingRoom.property_id,
+          previousValue: JSON.stringify({ name: existingRoom.name, room_type: existingRoom.room_type, max_occupancy: existingRoom.max_occupancy, cleaning_status: existingRoom.cleaning_status, inventory_status: existingRoom.inventory_status, maintenance_status: existingRoom.maintenance_status }),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/ops/rooms/') && req.method === 'DELETE') {
+        if (await denyNoPerm('rooms', 'delete')) return;
+        const roomId = pathname.split('/').pop();
+        const existingRoom = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(roomId);
+        if (!existingRoom) return sendJson(res, 404, { error: 'Room not found' });
+        if (denyWrongVilla(existingRoom.property_id)) return;
+        try {
+          await withTransaction(async () => {
+            // Bookings stay; they simply lose this room assignment.
+            await db.prepare('UPDATE Reservations SET room_id = NULL WHERE room_id = ?').run(roomId);
+            await db.prepare('DELETE FROM Rooms WHERE id = ?').run(roomId);
+          });
+        } catch {
+          return sendJson(res, 409, { error: 'This room is linked to existing records and cannot be deleted.' });
+        }
+        await logAudit(user.id, 'ROOM_DELETE', 'Room', roomId, `Deleted room ${existingRoom.name}`, {
+          villaId: existingRoom.property_id,
+          previousValue: JSON.stringify(existingRoom),
+        });
         return sendJson(res, 200, { ok: true });
       }
 
@@ -992,6 +1115,7 @@ const server = http.createServer(async (req, res) => {
 
       // Atomic Stock Transfer (Test 2 & Test 9)
       if (pathname === '/api/ops/inventory/transfer' && req.method === 'POST') {
+        if (await denyNoPerm('inventory', 'create')) return;
         const { itemId, fromLocationId, toLocationId, quantity } = await readBody(req);
         const qty = Number(quantity);
         if (!itemId || !fromLocationId || !toLocationId || !Number.isInteger(qty) || qty <= 0) {
@@ -1060,6 +1184,7 @@ const server = http.createServer(async (req, res) => {
 
       // Stock Movement (damage, restock, consume, adjust)
       if (pathname === '/api/ops/inventory/movement' && req.method === 'POST') {
+        if (await denyNoPerm('inventory', 'create')) return;
         const { itemId, locationId, movementType, quantity, notes } = await readBody(req);
         const qty = Number(quantity);
         if (!itemId || !locationId || !movementType || !Number.isInteger(qty) || qty <= 0) {
@@ -1106,6 +1231,7 @@ const server = http.createServer(async (req, res) => {
 
       // Configure Room Inventory Requirements
       if (pathname === '/api/ops/inventory/requirements' && req.method === 'POST') {
+        if (await denyNoPerm('inventory', 'edit')) return;
         const { roomId, itemId, requiredQuantity } = await readBody(req);
         if (!roomId || !itemId || Number(requiredQuantity) < 0) {
           return sendJson(res, 400, { error: 'roomId, itemId, and non-negative requiredQuantity required' });
@@ -1138,6 +1264,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname.startsWith('/api/ops/reservations/') && pathname.endsWith('/status') && req.method === 'PATCH') {
+        if (await denyNoPerm('reservations', 'edit')) return;
         const resId = pathname.split('/')[4];
         const { status } = await readBody(req);
         if (!['Pending', 'Confirmed', 'Checked-In', 'Checked-Out', 'Cancelled'].includes(status)) {
@@ -1173,6 +1300,64 @@ const server = http.createServer(async (req, res) => {
           )
           .all(...(assignedVillaId ? [assignedVillaId, assignedVillaId] : []));
         return sendJson(res, 200, { guests });
+      }
+
+      if (pathname.startsWith('/api/ops/guests/') && req.method === 'PATCH') {
+        if (await denyNoPerm('guests', 'edit')) return;
+        const guestId = pathname.split('/').pop();
+        const body = await readBody(req);
+        const existing = await db.prepare('SELECT * FROM Guests WHERE id = ?').get(guestId);
+        if (!existing) return sendJson(res, 404, { error: 'Guest not found' });
+        if (await guardGuestScope(guestId)) return;
+        const { full_name, email, phone, preferences } = body;
+        if (full_name !== undefined && !String(full_name).trim()) return sendJson(res, 400, { error: 'Guest name is required' });
+        let cleanEmail = existing.email;
+        if (email !== undefined) {
+          cleanEmail = String(email).trim().toLowerCase();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return sendJson(res, 400, { error: 'Please enter a valid email address' });
+          if (await db.prepare('SELECT id FROM Guests WHERE email = ? AND id != ?').get(cleanEmail, guestId)) {
+            return sendJson(res, 409, { error: 'A guest with this email already exists' });
+          }
+        }
+        await db.prepare(
+          `UPDATE Guests
+           SET full_name = COALESCE(?, full_name), email = ?, phone = ?, preferences = ?
+           WHERE id = ?`
+        ).run(
+          full_name !== undefined ? String(full_name).trim() : null,
+          cleanEmail,
+          phone !== undefined ? String(phone).trim() || null : existing.phone,
+          preferences !== undefined ? String(preferences).trim() || null : existing.preferences,
+          guestId
+        );
+        await logAudit(user.id, 'GUEST_UPDATE', 'Guest', guestId, `Updated guest ${cleanEmail}`, {
+          previousValue: JSON.stringify({ full_name: existing.full_name, email: existing.email, phone: existing.phone, preferences: existing.preferences }),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/ops/guests/') && req.method === 'DELETE') {
+        if (await denyNoPerm('guests', 'delete')) return;
+        const guestId = pathname.split('/').pop();
+        const existing = await db.prepare('SELECT * FROM Guests WHERE id = ?').get(guestId);
+        if (!existing) return sendJson(res, 404, { error: 'Guest not found' });
+        if (await guardGuestScope(guestId, { allowUnlinked: true })) return;
+        const bookingCount = Number((await db.prepare('SELECT COUNT(*) as c FROM Reservations WHERE guest_id = ?').get(guestId)).c || 0);
+        try {
+          await withTransaction(async () => {
+            // Confirmed two-step delete: the guest's bookings and reviews go
+            // with the guest record (audit trail entries are preserved).
+            await db.prepare('DELETE FROM Reservations WHERE guest_id = ?').run(guestId);
+            await db.prepare('DELETE FROM Guests WHERE id = ?').run(guestId);
+          });
+        } catch {
+          return sendJson(res, 409, { error: 'This guest is linked to existing records and cannot be deleted.' });
+        }
+        await logAudit(user.id, 'GUEST_DELETE', 'Guest', guestId, `Deleted guest ${existing.email} (${bookingCount} booking(s) removed)`, {
+          previousValue: JSON.stringify({ full_name: existing.full_name, email: existing.email }),
+        });
+        return sendJson(res, 200, { ok: true });
       }
 
       if (pathname === '/api/ops/staff' && req.method === 'GET') {
@@ -1217,13 +1402,47 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname.startsWith('/api/ops/alerts/') && req.method === 'PATCH') {
+        if (await denyNoPerm('alerts', 'edit')) return;
         const alertId = pathname.split('/').pop();
-        const { status } = await readBody(req);
+        const body = await readBody(req);
+        const { status, priority, assigned_to } = body;
         const existingAlert = await db.prepare('SELECT * FROM Alerts WHERE id = ?').get(alertId);
         if (!existingAlert) return sendJson(res, 404, { error: 'Alert not found' });
         if (denyWrongVilla(existingAlert.property_id)) return;
-        await db.prepare("UPDATE Alerts SET status = ?, created_at = datetime('now') WHERE id = ?").run(status, alertId);
-        await logAudit(user.id, 'ALERT_UPDATE', 'Alert', alertId, `Status -> ${status}`);
+        if (status !== undefined && !['Open', 'Acknowledged', 'In Progress', 'Resolved'].includes(status)) {
+          return sendJson(res, 400, { error: 'Invalid alert status' });
+        }
+        if (priority !== undefined && !['CRITICAL', 'URGENT', 'HIGH', 'MEDIUM', 'LOW'].includes(priority)) {
+          return sendJson(res, 400, { error: 'Invalid priority' });
+        }
+        if (assigned_to !== undefined && assigned_to && !await db.prepare('SELECT id FROM Users WHERE id = ?').get(assigned_to)) {
+          return sendJson(res, 400, { error: 'Invalid assignee' });
+        }
+        await db.prepare(
+          `UPDATE Alerts
+           SET status = COALESCE(?, status), priority = COALESCE(?, priority),
+               assigned_to = CASE WHEN ? THEN ? ELSE assigned_to END
+           WHERE id = ?`
+        ).run(status ?? null, priority ?? null, assigned_to !== undefined ? 1 : 0, assigned_to || null, alertId);
+        await logAudit(user.id, 'ALERT_UPDATE', 'Alert', alertId, `Updated alert`, {
+          villaId: existingAlert.property_id,
+          previousValue: JSON.stringify({ status: existingAlert.status, priority: existingAlert.priority, assigned_to: existingAlert.assigned_to }),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/ops/alerts/') && req.method === 'DELETE') {
+        if (await denyNoPerm('alerts', 'delete')) return;
+        const alertId = pathname.split('/').pop();
+        const existingAlert = await db.prepare('SELECT * FROM Alerts WHERE id = ?').get(alertId);
+        if (!existingAlert) return sendJson(res, 404, { error: 'Alert not found' });
+        if (denyWrongVilla(existingAlert.property_id)) return;
+        await db.prepare('DELETE FROM Alerts WHERE id = ?').run(alertId);
+        await logAudit(user.id, 'ALERT_DELETE', 'Alert', alertId, `Deleted alert: ${existingAlert.description}`, {
+          villaId: existingAlert.property_id,
+          previousValue: JSON.stringify(existingAlert),
+        });
         return sendJson(res, 200, { ok: true });
       }
 
@@ -1241,6 +1460,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/assets' && req.method === 'POST') {
+        if (await denyNoPerm('assets', 'create')) return;
         const { property_id, room_id, name, brand, model, serial_number, status } = await readBody(req);
         if (!property_id || !name) return sendJson(res, 400, { error: 'property_id and name required' });
         if (denyWrongVilla(property_id)) return;
@@ -1253,23 +1473,55 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname.startsWith('/api/ops/assets/') && req.method === 'PATCH') {
+        if (await denyNoPerm('assets', 'edit')) return;
         const assetId = pathname.split('/').pop();
-        const { status } = await readBody(req);
+        const body = await readBody(req);
+        const { status, name, brand, model, serial_number, room_id, property_id, purchase_date, warranty_expiry } = body;
         const existingAsset = await db.prepare('SELECT * FROM Assets WHERE id = ?').get(assetId);
         if (!existingAsset) return sendJson(res, 404, { error: 'Asset not found' });
         if (denyWrongVilla(existingAsset.property_id)) return;
+        const effProperty = property_id !== undefined ? String(property_id) : existingAsset.property_id;
+        if (denyWrongVilla(effProperty)) return;
+        if (name !== undefined && !String(name).trim()) return sendJson(res, 400, { error: 'Asset name is required' });
+        if (status !== undefined && !['WORKING', 'NEEDS INSPECTION', 'MINOR FAULT', 'UNDER MAINTENANCE', 'NOT WORKING', 'REPLACEMENT REQUIRED'].includes(status)) {
+          return sendJson(res, 400, { error: 'Invalid asset status' });
+        }
+        if (room_id !== undefined && room_id) {
+          const roomRow = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(room_id);
+          if (!roomRow || roomRow.property_id !== effProperty) return sendJson(res, 400, { error: 'Invalid room for this villa' });
+        }
+        const effStatus = status ?? existingAsset.status;
         await withTransaction(async () => {
-          await db.prepare('UPDATE Assets SET status = ? WHERE id = ?').run(status, assetId);
-          if (['NOT WORKING', 'UNDER MAINTENANCE', 'MINOR FAULT', 'REPLACEMENT REQUIRED'].includes(status)) {
+          await db.prepare(
+            `UPDATE Assets
+             SET status = ?, name = COALESCE(?, name), brand = ?, model = ?, serial_number = ?,
+                 room_id = CASE WHEN ? THEN ? ELSE room_id END, property_id = ?,
+                 purchase_date = COALESCE(?, purchase_date), warranty_expiry = COALESCE(?, warranty_expiry)
+             WHERE id = ?`
+          ).run(
+            effStatus,
+            name !== undefined ? String(name).trim() : null,
+            brand !== undefined ? String(brand).trim() || null : existingAsset.brand,
+            model !== undefined ? String(model).trim() || null : existingAsset.model,
+            serial_number !== undefined ? String(serial_number).trim() || null : existingAsset.serial_number,
+            room_id !== undefined ? 1 : 0,
+            room_id || null,
+            effProperty,
+            purchase_date !== undefined ? String(purchase_date) || null : null,
+            warranty_expiry !== undefined ? String(warranty_expiry) || null : null,
+            assetId
+          );
+          if (['NOT WORKING', 'UNDER MAINTENANCE', 'MINOR FAULT', 'REPLACEMENT REQUIRED'].includes(effStatus)) {
             const asset = await db.prepare('SELECT * FROM Assets WHERE id = ?').get(assetId);
             if (asset) {
               const dedupe = `asset:${asset.id}`;
+              const faultAssignee = await resolveAssignee('usr-tech', user.id);
               await db.prepare(
                 `INSERT OR IGNORE INTO Alerts (id, property_id, room_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
-                 VALUES (?, ?, ?, 'Appliance Fault', ?, ?, ?, 'CRITICAL', 'usr-tech', 'Open', date('now'))`
-              ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, asset.property_id, asset.room_id, dedupe, `${asset.name} is ${status}`, status);
+                 VALUES (?, ?, ?, 'Appliance Fault', ?, ?, ?, 'CRITICAL', ?, 'Open', date('now'))`
+              ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, asset.property_id, asset.room_id, dedupe, `${asset.name} is ${effStatus}`, effStatus, faultAssignee);
 
-              const faultTitle = `${asset.name} — ${status}`;
+              const faultTitle = `${asset.name} — ${effStatus}`;
               const existingFault = await db
                 .prepare(
                   "SELECT id FROM MaintenanceRequests WHERE asset_id = ? AND status NOT IN ('Completed', 'Verified') LIMIT 1"
@@ -1282,11 +1534,34 @@ const server = http.createServer(async (req, res) => {
               } else {
                 await db.prepare(
                   `INSERT INTO MaintenanceRequests (id, property_id, room_id, asset_id, category, title, priority, status, assigned_to)
-                   VALUES (?, ?, ?, ?, 'Appliances', ?, 'CRITICAL', 'Assigned', 'usr-tech')`
-                ).run(`MNT-${crypto.randomUUID().slice(0, 6)}`, asset.property_id, asset.room_id, asset.id, faultTitle);
+                   VALUES (?, ?, ?, ?, 'Appliances', ?, 'CRITICAL', 'Assigned', ?)`
+                ).run(`MNT-${crypto.randomUUID().slice(0, 6)}`, asset.property_id, asset.room_id, asset.id, faultTitle, faultAssignee);
               }
             }
           }
+        });
+        await logAudit(user.id, 'ASSET_UPDATE', 'Asset', assetId, `Updated asset ${existingAsset.name}`, {
+          villaId: existingAsset.property_id,
+          previousValue: JSON.stringify(existingAsset),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/ops/assets/') && req.method === 'DELETE') {
+        if (await denyNoPerm('assets', 'delete')) return;
+        const assetId = pathname.split('/').pop();
+        const existingAsset = await db.prepare('SELECT * FROM Assets WHERE id = ?').get(assetId);
+        if (!existingAsset) return sendJson(res, 404, { error: 'Asset not found' });
+        if (denyWrongVilla(existingAsset.property_id)) return;
+        try {
+          await db.prepare('DELETE FROM Assets WHERE id = ?').run(assetId);
+        } catch {
+          return sendJson(res, 409, { error: 'This asset is linked to existing records and cannot be deleted.' });
+        }
+        await logAudit(user.id, 'ASSET_DELETE', 'Asset', assetId, `Deleted asset ${existingAsset.name}`, {
+          villaId: existingAsset.property_id,
+          previousValue: JSON.stringify(existingAsset),
         });
         return sendJson(res, 200, { ok: true });
       }
@@ -1309,12 +1584,51 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { tasks });
       }
 
+      if (pathname === '/api/ops/housekeeping' && req.method === 'POST') {
+        if (await denyNoPerm('housekeeping', 'create')) return;
+        const { property_id, room_id, task_type, assigned_to, due_date, status } = await readBody(req);
+        if (!property_id || !room_id) return sendJson(res, 400, { error: 'property_id and room_id are required' });
+        if (denyWrongVilla(property_id)) return;
+        const roomRow = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(room_id);
+        if (!roomRow || roomRow.property_id !== property_id) return sendJson(res, 400, { error: 'Invalid room for this villa' });
+        if (assigned_to && !await db.prepare('SELECT id FROM Users WHERE id = ?').get(assigned_to)) {
+          return sendJson(res, 400, { error: 'Invalid assignee' });
+        }
+        const cleanStatus = status || 'Pending';
+        if (!['Pending', 'Assigned', 'Cleaning Started', 'Cleaning Completed', 'Inspection Pending', 'Inspection Failed', 'Approved', 'Room Ready'].includes(cleanStatus)) {
+          return sendJson(res, 400, { error: 'Invalid housekeeping status' });
+        }
+        if (cleanStatus === 'Room Ready') {
+          return sendJson(res, 400, { error: 'New tasks cannot start as Room Ready — complete the checklist first' });
+        }
+        const id = `HK-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+        await db.prepare(
+          `INSERT INTO HousekeepingTasks (id, property_id, room_id, task_type, status, assigned_to, due_date, checklist_completed)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0)`
+        ).run(id, property_id, room_id, String(task_type || 'Checkout Turnover').trim() || 'Checkout Turnover', cleanStatus, assigned_to || null, due_date || null);
+        await logAudit(user.id, 'HOUSEKEEPING_CREATE', 'HousekeepingTask', id, `Created ${task_type || 'Checkout Turnover'}`, { villaId: property_id });
+        return sendJson(res, 201, { ok: true, id });
+      }
+
       if (pathname.startsWith('/api/ops/housekeeping/') && req.method === 'PATCH') {
+        if (await denyNoPerm('housekeeping', 'edit')) return;
         const id = pathname.split('/').pop();
-        const { status, checklist_completed, inspection_status, inspection_notes } = await readBody(req);
+        const body = await readBody(req);
+        const { status, checklist_completed, inspection_status, inspection_notes, task_type, room_id, assigned_to, due_date } = body;
         const existing = await db.prepare('SELECT * FROM HousekeepingTasks WHERE id = ?').get(id);
         if (!existing) return sendJson(res, 404, { error: 'Housekeeping task not found' });
         if (denyWrongVilla(existing.property_id)) return;
+        if (task_type !== undefined && !String(task_type).trim()) return sendJson(res, 400, { error: 'Task type is required' });
+        if (room_id !== undefined) {
+          const roomRow = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(room_id);
+          if (!roomRow || roomRow.property_id !== existing.property_id) return sendJson(res, 400, { error: 'Invalid room for this villa' });
+        }
+        if (assigned_to !== undefined && assigned_to && !await db.prepare('SELECT id FROM Users WHERE id = ?').get(assigned_to)) {
+          return sendJson(res, 400, { error: 'Invalid assignee' });
+        }
+        if (status !== undefined && !['Pending', 'Assigned', 'Cleaning Started', 'Cleaning Completed', 'Inspection Pending', 'Inspection Failed', 'Approved', 'Room Ready'].includes(status)) {
+          return sendJson(res, 400, { error: 'Invalid housekeeping status' });
+        }
         if (
           inspection_status !== undefined &&
           inspection_status !== null &&
@@ -1331,18 +1645,46 @@ const server = http.createServer(async (req, res) => {
           await db.prepare(
             `UPDATE HousekeepingTasks
              SET status = COALESCE(?, status), checklist_completed = ?,
-                 inspection_status = COALESCE(?, inspection_status), inspection_notes = COALESCE(?, inspection_notes)
+                 inspection_status = COALESCE(?, inspection_status), inspection_notes = COALESCE(?, inspection_notes),
+                 task_type = COALESCE(?, task_type), room_id = COALESCE(?, room_id),
+                 assigned_to = CASE WHEN ? THEN ? ELSE assigned_to END,
+                 due_date = CASE WHEN ? THEN ? ELSE due_date END
              WHERE id = ?`
           ).run(
             status ?? null,
             nextChecklist,
             inspection_status !== undefined ? String(inspection_status).trim() || null : null,
             inspection_notes !== undefined ? String(inspection_notes) : null,
+            task_type !== undefined ? String(task_type).trim() : null,
+            room_id !== undefined ? room_id : null,
+            assigned_to !== undefined ? 1 : 0,
+            assigned_to || null,
+            due_date !== undefined ? 1 : 0,
+            due_date || null,
             id
           );
           if (status) {
-            await db.prepare('UPDATE Rooms SET cleaning_status = ? WHERE id = ?').run(status, existing.room_id);
+            await db.prepare('UPDATE Rooms SET cleaning_status = ? WHERE id = ?').run(status, room_id ?? existing.room_id);
           }
+        });
+        await logAudit(user.id, 'HOUSEKEEPING_UPDATE', 'HousekeepingTask', id, `Updated housekeeping task`, {
+          villaId: existing.property_id,
+          previousValue: JSON.stringify(existing),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/ops/housekeeping/') && req.method === 'DELETE') {
+        if (await denyNoPerm('housekeeping', 'delete')) return;
+        const id = pathname.split('/').pop();
+        const existing = await db.prepare('SELECT * FROM HousekeepingTasks WHERE id = ?').get(id);
+        if (!existing) return sendJson(res, 404, { error: 'Housekeeping task not found' });
+        if (denyWrongVilla(existing.property_id)) return;
+        await db.prepare('DELETE FROM HousekeepingTasks WHERE id = ?').run(id);
+        await logAudit(user.id, 'HOUSEKEEPING_DELETE', 'HousekeepingTask', id, `Deleted housekeeping task ${existing.task_type}`, {
+          villaId: existing.property_id,
+          previousValue: JSON.stringify(existing),
         });
         return sendJson(res, 200, { ok: true });
       }
@@ -1364,6 +1706,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/laundry' && req.method === 'POST') {
+        if (await denyNoPerm('laundry', 'create')) return;
         const { property_id, item_id, quantity, stage } = await readBody(req);
         if (!property_id || !item_id || Number(quantity) <= 0) {
           return sendJson(res, 400, { error: 'property_id, item_id, and positive quantity required' });
@@ -1379,8 +1722,8 @@ const server = http.createServer(async (req, res) => {
           if (stg === 'Damaged' || stg === 'Missing') {
             await db.prepare(
               `INSERT OR IGNORE INTO Alerts (id, property_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
-               VALUES (?, ?, 'Laundry & Linen', ?, ?, ?, 'HIGH', 'usr-hk', 'Open', date('now'))`
-            ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, property_id, `laundry:${id}`, `${quantity} linen units marked ${stg}`, `${stg}: ${quantity}`);
+               VALUES (?, ?, 'Laundry & Linen', ?, ?, ?, 'HIGH', ?, 'Open', date('now'))`
+            ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, property_id, `laundry:${id}`, `${quantity} linen units marked ${stg}`, `${stg}: ${quantity}`, await resolveAssignee('usr-hk', user.id));
           }
         });
         return sendJson(res, 201, { ok: true, id });
@@ -1406,12 +1749,58 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname.startsWith('/api/ops/laundry/') && req.method === 'PATCH') {
+        if (await denyNoPerm('laundry', 'edit')) return;
         const id = pathname.split('/').pop();
-        const { stage } = await readBody(req);
+        const body = await readBody(req);
+        const { stage, quantity, item_id, property_id } = body;
         const existingLaundry = await db.prepare('SELECT * FROM LaundryRecords WHERE id = ?').get(id);
         if (!existingLaundry) return sendJson(res, 404, { error: 'Laundry record not found' });
         if (denyWrongVilla(existingLaundry.property_id)) return;
-        await db.prepare("UPDATE LaundryRecords SET stage = ?, updated_at = datetime('now') WHERE id = ?").run(stage, id);
+        const effProperty = property_id !== undefined ? String(property_id) : existingLaundry.property_id;
+        if (denyWrongVilla(effProperty)) return;
+        if (stage !== undefined && !['Dirty', 'Washing', 'Drying', 'Ironing', 'Ready', 'Damaged', 'Missing'].includes(stage)) {
+          return sendJson(res, 400, { error: 'Invalid laundry stage' });
+        }
+        if (quantity !== undefined && (!Number.isInteger(Number(quantity)) || Number(quantity) <= 0)) {
+          return sendJson(res, 400, { error: 'Quantity must be 1 or more' });
+        }
+        if (item_id !== undefined && !await db.prepare('SELECT id FROM InventoryItems WHERE id = ?').get(item_id)) {
+          return sendJson(res, 400, { error: 'Invalid item' });
+        }
+        const effStage = stage ?? existingLaundry.stage;
+        const effQty = quantity !== undefined ? Number(quantity) : existingLaundry.quantity;
+        await withTransaction(async () => {
+          await db.prepare(
+            `UPDATE LaundryRecords
+             SET stage = ?, quantity = COALESCE(?, quantity), item_id = COALESCE(?, item_id), property_id = ?, updated_at = datetime('now')
+             WHERE id = ?`
+          ).run(effStage, quantity !== undefined ? effQty : null, item_id ?? null, effProperty, id);
+          if ((effStage === 'Damaged' || effStage === 'Missing') && existingLaundry.stage !== effStage) {
+            await db.prepare(
+              `INSERT OR IGNORE INTO Alerts (id, property_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
+               VALUES (?, ?, 'Laundry & Linen', ?, ?, ?, 'HIGH', ?, 'Open', date('now'))`
+            ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, effProperty, `laundry:${id}`, `${effQty} linen units marked ${effStage}`, `${effStage}: ${effQty}`, await resolveAssignee('usr-hk', user.id));
+          }
+        });
+        await logAudit(user.id, 'LAUNDRY_UPDATE', 'LaundryRecord', id, `Updated laundry record`, {
+          villaId: effProperty,
+          previousValue: JSON.stringify(existingLaundry),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/ops/laundry/') && req.method === 'DELETE') {
+        if (await denyNoPerm('laundry', 'delete')) return;
+        const id = pathname.split('/').pop();
+        const existingLaundry = await db.prepare('SELECT * FROM LaundryRecords WHERE id = ?').get(id);
+        if (!existingLaundry) return sendJson(res, 404, { error: 'Laundry record not found' });
+        if (denyWrongVilla(existingLaundry.property_id)) return;
+        await db.prepare('DELETE FROM LaundryRecords WHERE id = ?').run(id);
+        await logAudit(user.id, 'LAUNDRY_DELETE', 'LaundryRecord', id, `Deleted laundry record`, {
+          villaId: existingLaundry.property_id,
+          previousValue: JSON.stringify(existingLaundry),
+        });
         return sendJson(res, 200, { ok: true });
       }
 
@@ -1431,6 +1820,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/maintenance' && req.method === 'POST') {
+        if (await denyNoPerm('maintenance', 'create')) return;
         const {
           property_id,
           room_id,
@@ -1470,13 +1860,79 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 201, { ok: true, id });
       }
 
-      if (pathname.startsWith('/api/ops/maintenance/') && req.method === 'PATCH') {
+      if (pathname.startsWith('/api/ops/maintenance/') && pathname.endsWith('/check-overdue') && req.method === 'POST') {
+        // handled below with its exact route (kept for ordering safety)
+      } else if (pathname.startsWith('/api/ops/maintenance/') && req.method === 'PATCH') {
+        if (await denyNoPerm('maintenance', 'edit')) return;
         const id = pathname.split('/').pop();
-        const { status } = await readBody(req);
+        const body = await readBody(req);
+        const { status, title, description, category, priority, assigned_to, estimated_cost_gbp, due_date, room_id, property_id } = body;
         const existingMaintenance = await db.prepare('SELECT * FROM MaintenanceRequests WHERE id = ?').get(id);
         if (!existingMaintenance) return sendJson(res, 404, { error: 'Maintenance request not found' });
         if (denyWrongVilla(existingMaintenance.property_id)) return;
-        await db.prepare('UPDATE MaintenanceRequests SET status = ? WHERE id = ?').run(status, id);
+        const effProperty = property_id !== undefined ? String(property_id) : existingMaintenance.property_id;
+        if (denyWrongVilla(effProperty)) return;
+        if (title !== undefined && !String(title).trim()) return sendJson(res, 400, { error: 'Title is required' });
+        if (status !== undefined && !['Open', 'Assigned', 'In Progress', 'Completed', 'Verified'].includes(status)) {
+          return sendJson(res, 400, { error: 'Invalid maintenance status' });
+        }
+        if (priority !== undefined && !['CRITICAL', 'URGENT', 'HIGH', 'MEDIUM', 'LOW'].includes(priority)) {
+          return sendJson(res, 400, { error: 'Invalid priority' });
+        }
+        if (estimated_cost_gbp !== undefined && (!Number.isFinite(Number(estimated_cost_gbp)) || Number(estimated_cost_gbp) < 0)) {
+          return sendJson(res, 400, { error: 'Enter a valid estimated cost (£)' });
+        }
+        if (assigned_to !== undefined && assigned_to && !await db.prepare('SELECT id FROM Users WHERE id = ?').get(assigned_to)) {
+          return sendJson(res, 400, { error: 'Invalid assignee' });
+        }
+        if (room_id !== undefined && room_id) {
+          const roomRow = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(room_id);
+          if (!roomRow || roomRow.property_id !== effProperty) return sendJson(res, 400, { error: 'Invalid room for this villa' });
+        }
+        await db.prepare(
+          `UPDATE MaintenanceRequests
+           SET status = COALESCE(?, status), title = COALESCE(?, title), description = ?,
+               category = COALESCE(?, category), priority = COALESCE(?, priority),
+               assigned_to = CASE WHEN ? THEN ? ELSE assigned_to END,
+               estimated_cost_gbp = COALESCE(?, estimated_cost_gbp),
+               due_date = CASE WHEN ? THEN ? ELSE due_date END,
+               room_id = CASE WHEN ? THEN ? ELSE room_id END, property_id = ?
+           WHERE id = ?`
+        ).run(
+          status ?? null,
+          title !== undefined ? String(title).trim() : null,
+          description !== undefined ? String(description).trim() || null : existingMaintenance.description,
+          category !== undefined ? String(category).trim() || 'General' : null,
+          priority ?? null,
+          assigned_to !== undefined ? 1 : 0,
+          assigned_to || null,
+          estimated_cost_gbp !== undefined ? Number(estimated_cost_gbp) : null,
+          due_date !== undefined ? 1 : 0,
+          due_date || null,
+          room_id !== undefined ? 1 : 0,
+          room_id || null,
+          effProperty,
+          id
+        );
+        await logAudit(user.id, 'MAINTENANCE_UPDATE', 'MaintenanceRequest', id, `Updated maintenance request ${existingMaintenance.title}`, {
+          villaId: effProperty,
+          previousValue: JSON.stringify(existingMaintenance),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/ops/maintenance/') && req.method === 'DELETE') {
+        if (await denyNoPerm('maintenance', 'delete')) return;
+        const id = pathname.split('/').pop();
+        const existingMaintenance = await db.prepare('SELECT * FROM MaintenanceRequests WHERE id = ?').get(id);
+        if (!existingMaintenance) return sendJson(res, 404, { error: 'Maintenance request not found' });
+        if (denyWrongVilla(existingMaintenance.property_id)) return;
+        await db.prepare('DELETE FROM MaintenanceRequests WHERE id = ?').run(id);
+        await logAudit(user.id, 'MAINTENANCE_DELETE', 'MaintenanceRequest', id, `Deleted maintenance request ${existingMaintenance.title}`, {
+          villaId: existingMaintenance.property_id,
+          previousValue: JSON.stringify(existingMaintenance),
+        });
         return sendJson(res, 200, { ok: true });
       }
 
@@ -1496,33 +1952,93 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/tasks' && req.method === 'POST') {
+        if (await denyNoPerm('tasks', 'create')) return;
         const { property_id, room_id, category, description, priority, assigned_to, due_date } = await readBody(req);
         if (!property_id || !description) return sendJson(res, 400, { error: 'property_id and description required' });
         if (denyWrongVilla(property_id)) return;
         const id = `TSK-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
         await db.prepare(
           "INSERT INTO Tasks (id, property_id, room_id, category, description, priority, assigned_to, status, due_date) VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending', ?)"
-        ).run(id, property_id, room_id ?? null, category || 'Operations', description, priority || 'URGENT', assigned_to || 'usr-inv', due_date ?? null);
+        ).run(id, property_id, room_id ?? null, category || 'Operations', description, priority || 'URGENT', assigned_to || (await resolveAssignee('usr-inv', user.id)), due_date ?? null);
         await logAudit(user.id, 'TASK_CREATE', 'Task', id, description);
         return sendJson(res, 201, { ok: true, id });
       }
 
       if (pathname === '/api/ops/tasks/escalate' && req.method === 'POST') {
         const overdue = await db.prepare(`SELECT * FROM Tasks WHERE status = 'Pending' AND priority IN ('CRITICAL', 'URGENT') ${assignedVillaId ? 'AND property_id = ?' : ''}`).all(...(assignedVillaId ? [assignedVillaId] : []));
+        const escalateAssignee = await resolveAssignee('usr-ops', user.id);
         for (const t of overdue) {
-          await db.prepare("UPDATE Tasks SET status = 'Overdue', assigned_to = 'usr-ops' WHERE id = ?").run(t.id);
+          await db.prepare("UPDATE Tasks SET status = 'Overdue', assigned_to = ? WHERE id = ?").run(escalateAssignee, t.id);
           await logAudit(user.id, 'TASK_ESCALATED', 'Task', t.id, `Escalated to Operations Manager`);
         }
         return sendJson(res, 200, { escalated: overdue.length });
       }
 
       if (pathname.startsWith('/api/ops/tasks/') && req.method === 'PATCH') {
+        if (await denyNoPerm('tasks', 'edit')) return;
         const id = pathname.split('/').pop();
-        const { status } = await readBody(req);
+        const body = await readBody(req);
+        const { status, category, description, priority, assigned_to, due_date, room_id, property_id } = body;
         const existingTask = await db.prepare('SELECT * FROM Tasks WHERE id = ?').get(id);
         if (!existingTask) return sendJson(res, 404, { error: 'Task not found' });
         if (denyWrongVilla(existingTask.property_id)) return;
-        await db.prepare('UPDATE Tasks SET status = ? WHERE id = ?').run(status, id);
+        const effProperty = property_id !== undefined ? String(property_id) : existingTask.property_id;
+        if (denyWrongVilla(effProperty)) return;
+        if (status !== undefined && !['Pending', 'In Progress', 'Completed', 'Overdue'].includes(status)) {
+          return sendJson(res, 400, { error: 'Invalid task status' });
+        }
+        if (priority !== undefined && !['CRITICAL', 'URGENT', 'HIGH', 'MEDIUM', 'LOW'].includes(priority)) {
+          return sendJson(res, 400, { error: 'Invalid priority' });
+        }
+        if (description !== undefined && !String(description).trim()) return sendJson(res, 400, { error: 'Description is required' });
+        if (assigned_to !== undefined && assigned_to && !await db.prepare('SELECT id FROM Users WHERE id = ?').get(assigned_to)) {
+          return sendJson(res, 400, { error: 'Invalid assignee' });
+        }
+        if (room_id !== undefined && room_id) {
+          const roomRow = await db.prepare('SELECT * FROM Rooms WHERE id = ?').get(room_id);
+          if (!roomRow || roomRow.property_id !== effProperty) return sendJson(res, 400, { error: 'Invalid room for this villa' });
+        }
+        await db.prepare(
+          `UPDATE Tasks
+           SET status = COALESCE(?, status), category = COALESCE(?, category), description = COALESCE(?, description),
+               priority = COALESCE(?, priority),
+               assigned_to = CASE WHEN ? THEN ? ELSE assigned_to END,
+               due_date = CASE WHEN ? THEN ? ELSE due_date END,
+               room_id = CASE WHEN ? THEN ? ELSE room_id END, property_id = ?
+           WHERE id = ?`
+        ).run(
+          status ?? null,
+          category !== undefined ? String(category).trim() || 'Operations' : null,
+          description !== undefined ? String(description).trim() : null,
+          priority ?? null,
+          assigned_to !== undefined ? 1 : 0,
+          assigned_to || null,
+          due_date !== undefined ? 1 : 0,
+          due_date || null,
+          room_id !== undefined ? 1 : 0,
+          room_id || null,
+          effProperty,
+          id
+        );
+        await logAudit(user.id, 'TASK_UPDATE', 'Task', id, `Updated task`, {
+          villaId: effProperty,
+          previousValue: JSON.stringify(existingTask),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/ops/tasks/') && pathname !== '/api/ops/tasks/escalate' && req.method === 'DELETE') {
+        if (await denyNoPerm('tasks', 'delete')) return;
+        const id = pathname.split('/').pop();
+        const existingTask = await db.prepare('SELECT * FROM Tasks WHERE id = ?').get(id);
+        if (!existingTask) return sendJson(res, 404, { error: 'Task not found' });
+        if (denyWrongVilla(existingTask.property_id)) return;
+        await db.prepare('DELETE FROM Tasks WHERE id = ?').run(id);
+        await logAudit(user.id, 'TASK_DELETE', 'Task', id, `Deleted task`, {
+          villaId: existingTask.property_id,
+          previousValue: JSON.stringify(existingTask),
+        });
         return sendJson(res, 200, { ok: true });
       }
 
@@ -1534,13 +2050,14 @@ const server = http.createServer(async (req, res) => {
         }
         if (denyWrongVilla(property_id)) return;
         const id = `FAC-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+        const techAssignee = await resolveAssignee('usr-tech', user.id);
         await withTransaction(async () => {
           if (result === 'FAIL') {
             const prio = severity === 'CRITICAL' ? 'CRITICAL' : 'HIGH';
             await db.prepare(
               `INSERT OR IGNORE INTO Alerts (id, property_id, room_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'usr-tech', 'Open', date('now'))`
-            ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, property_id, room_id ?? null, category, `facility:${id}`, `${category}: ${item_name} FAILED (${notes || 'Inspection failed'})`, 'FAIL', prio);
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open', date('now'))`
+            ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, property_id, room_id ?? null, category, `facility:${id}`, `${category}: ${item_name} FAILED (${notes || 'Inspection failed'})`, 'FAIL', prio, techAssignee);
 
             const faultTitle = `${item_name} — Inspection Failure`;
             const existingFault = await db
@@ -1551,8 +2068,8 @@ const server = http.createServer(async (req, res) => {
             if (!existingFault) {
               await db.prepare(
                 `INSERT INTO MaintenanceRequests (id, property_id, room_id, category, title, priority, status, assigned_to)
-                 VALUES (?, ?, ?, ?, ?, ?, 'Assigned', 'usr-tech')`
-              ).run(`MNT-${crypto.randomUUID().slice(0, 6)}`, property_id, room_id ?? null, category, faultTitle, prio);
+                 VALUES (?, ?, ?, ?, ?, ?, 'Assigned', ?)`
+              ).run(`MNT-${crypto.randomUUID().slice(0, 6)}`, property_id, room_id ?? null, category, faultTitle, prio, techAssignee);
             }
 
             if (prio === 'CRITICAL' && room_id) {
@@ -1650,15 +2167,72 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/suppliers' && req.method === 'POST') {
+        if (await denyNoPerm('inventory', 'create')) return;
         const { name, contact_email, category, lead_time_days } = await readBody(req);
+        if (!name || !String(name).trim()) return sendJson(res, 400, { error: 'Supplier name is required' });
         const id = `SUP-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
         await db.prepare('INSERT INTO Suppliers (id, name, contact_email, category, lead_time_days) VALUES (?, ?, ?, ?, ?)').run(
-          id, name, contact_email ?? null, category || 'General', Number(lead_time_days || 3)
+          id, String(name).trim(), contact_email ?? null, category || 'General', Number(lead_time_days || 3)
         );
+        await logAudit(user.id, 'SUPPLIER_CREATE', 'Supplier', id, `Created supplier ${String(name).trim()}`);
         return sendJson(res, 201, { ok: true, id });
       }
 
+      if (pathname.startsWith('/api/ops/suppliers/') && req.method === 'PATCH') {
+        if (await denyNoPerm('inventory', 'edit')) return;
+        const id = pathname.split('/').pop();
+        const body = await readBody(req);
+        const { name, contact_email, category, lead_time_days } = body;
+        const existing = await db.prepare('SELECT * FROM Suppliers WHERE id = ?').get(id);
+        if (!existing) return sendJson(res, 404, { error: 'Supplier not found' });
+        if (name !== undefined && !String(name).trim()) return sendJson(res, 400, { error: 'Supplier name is required' });
+        if (lead_time_days !== undefined && (!Number.isInteger(Number(lead_time_days)) || Number(lead_time_days) < 0)) {
+          return sendJson(res, 400, { error: 'Lead time must be 0 or more days' });
+        }
+        await db.prepare(
+          `UPDATE Suppliers
+           SET name = COALESCE(?, name), contact_email = ?, category = COALESCE(?, category), lead_time_days = COALESCE(?, lead_time_days)
+           WHERE id = ?`
+        ).run(
+          name !== undefined ? String(name).trim() : null,
+          contact_email !== undefined ? String(contact_email).trim() || null : existing.contact_email,
+          category !== undefined ? String(category).trim() || 'General' : null,
+          lead_time_days !== undefined ? Number(lead_time_days) : null,
+          id
+        );
+        await logAudit(user.id, 'SUPPLIER_UPDATE', 'Supplier', id, `Updated supplier`, {
+          previousValue: JSON.stringify(existing),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/ops/suppliers/') && req.method === 'DELETE') {
+        if (await denyNoPerm('inventory', 'delete')) return;
+        const id = pathname.split('/').pop();
+        const existing = await db.prepare('SELECT * FROM Suppliers WHERE id = ?').get(id);
+        if (!existing) return sendJson(res, 404, { error: 'Supplier not found' });
+        const deliveredPoCount = Number((await db.prepare("SELECT COUNT(*) as c FROM PurchaseOrders WHERE supplier_id = ? AND status = 'Delivered'").get(id)).c || 0);
+        if (deliveredPoCount > 0) {
+          return sendJson(res, 409, { error: 'This supplier has delivered purchase orders and cannot be deleted.' });
+        }
+        try {
+          await withTransaction(async () => {
+            // Open (not yet delivered) orders go with the supplier record.
+            await db.prepare('DELETE FROM PurchaseOrders WHERE supplier_id = ?').run(id);
+            await db.prepare('DELETE FROM Suppliers WHERE id = ?').run(id);
+          });
+        } catch {
+          return sendJson(res, 409, { error: 'This supplier is linked to existing records and cannot be deleted.' });
+        }
+        await logAudit(user.id, 'SUPPLIER_DELETE', 'Supplier', id, `Deleted supplier ${existing.name}`, {
+          previousValue: JSON.stringify(existing),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
       if (pathname === '/api/ops/purchase-orders' && req.method === 'POST') {
+        if (await denyNoPerm('inventory', 'create')) return;
         const { supplier_id, item_id, property_id, quantity, total_cost_gbp, expected_date } = await readBody(req);
         if (denyWrongVilla(property_id || undefined)) return;
         const id = `PO-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
@@ -1669,27 +2243,84 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname.startsWith('/api/ops/purchase-orders/') && req.method === 'PATCH') {
+        if (await denyNoPerm('inventory', 'edit')) return;
         const poId = pathname.split('/').pop();
-        const { status } = await readBody(req);
+        const body = await readBody(req);
+        const { status, supplier_id, item_id, quantity, total_cost_gbp, expected_date, property_id } = body;
         const existingPo = await db.prepare('SELECT * FROM PurchaseOrders WHERE id = ?').get(poId);
         if (!existingPo) return sendJson(res, 404, { error: 'Purchase order not found' });
         if (denyWrongVilla(existingPo.property_id || undefined)) return;
+        const effProperty = property_id !== undefined ? (property_id ? String(property_id) : null) : existingPo.property_id;
+        if (effProperty && denyWrongVilla(effProperty)) return;
+        if (status !== undefined && !['Requested', 'Approved', 'Ordered', 'Delayed', 'Delivered'].includes(status)) {
+          return sendJson(res, 400, { error: 'Invalid purchase order status' });
+        }
+        if (quantity !== undefined && (!Number.isInteger(Number(quantity)) || Number(quantity) <= 0)) {
+          return sendJson(res, 400, { error: 'Quantity must be 1 or more' });
+        }
+        if (total_cost_gbp !== undefined && (!Number.isFinite(Number(total_cost_gbp)) || Number(total_cost_gbp) < 0)) {
+          return sendJson(res, 400, { error: 'Enter a valid total cost (£)' });
+        }
+        if (supplier_id !== undefined && !await db.prepare('SELECT id FROM Suppliers WHERE id = ?').get(supplier_id)) {
+          return sendJson(res, 400, { error: 'Invalid supplier' });
+        }
+        if (item_id !== undefined && !await db.prepare('SELECT id FROM InventoryItems WHERE id = ?').get(item_id)) {
+          return sendJson(res, 400, { error: 'Invalid item' });
+        }
+        const effStatus = status ?? existingPo.status;
         await withTransaction(async () => {
           const po = await db.prepare('SELECT * FROM PurchaseOrders WHERE id = ?').get(poId);
           if (!po) throw new Error('NOT_FOUND');
-          await db.prepare('UPDATE PurchaseOrders SET status = ? WHERE id = ?').run(status, poId);
-          if (status === 'Delayed') {
+          await db.prepare(
+            `UPDATE PurchaseOrders
+             SET status = ?, supplier_id = COALESCE(?, supplier_id), item_id = COALESCE(?, item_id),
+                 quantity = COALESCE(?, quantity), total_cost_gbp = COALESCE(?, total_cost_gbp),
+                 expected_date = CASE WHEN ? THEN ? ELSE expected_date END, property_id = ?
+             WHERE id = ?`
+          ).run(
+            effStatus,
+            supplier_id ?? null,
+            item_id ?? null,
+            quantity !== undefined ? Number(quantity) : null,
+            total_cost_gbp !== undefined ? Number(total_cost_gbp) : null,
+            expected_date !== undefined ? 1 : 0,
+            expected_date || null,
+            effProperty,
+            poId
+          );
+          if (effStatus === 'Delayed' && po.status !== 'Delayed') {
             const item = await db.prepare('SELECT name FROM InventoryItems WHERE id = ?').get(po.item_id);
             const itemLabel = item ? `${item.name} × ${po.quantity}` : `${po.quantity} units`;
             await db.prepare(
               `INSERT OR IGNORE INTO Alerts (id, property_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
-               VALUES (?, 'VILLA-01', 'Procurement', ?, ?, 'Delayed Delivery', 'HIGH', 'usr-inv', 'Open', date('now'))`
-            ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, `po-delay:${poId}`, `Purchase Order ${poId} (${itemLabel}) delivery delayed`);
-          } else if (status === 'Delivered') {
+               VALUES (?, 'VILLA-01', 'Procurement', ?, ?, 'Delayed Delivery', 'HIGH', ?, 'Open', date('now'))`
+            ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, `po-delay:${poId}`, `Purchase Order ${poId} (${itemLabel}) delivery delayed`, await resolveAssignee('usr-inv', user.id));
+          } else if (effStatus === 'Delivered' && po.status !== 'Delivered') {
             await db.prepare(
               "UPDATE InventoryStock SET quantity_available = quantity_available + ?, updated_at = datetime('now') WHERE item_id = ? AND location_id = 'LOC-WAREHOUSE'"
-            ).run(po.quantity, po.item_id);
+            ).run(quantity !== undefined ? Number(quantity) : po.quantity, item_id ?? po.item_id);
           }
+        });
+        await logAudit(user.id, 'PO_UPDATE', 'PurchaseOrder', poId, `Updated purchase order`, {
+          villaId: effProperty || undefined,
+          previousValue: JSON.stringify(existingPo),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/ops/purchase-orders/') && req.method === 'DELETE') {
+        if (await denyNoPerm('inventory', 'delete')) return;
+        const poId = pathname.split('/').pop();
+        const existingPo = await db.prepare('SELECT * FROM PurchaseOrders WHERE id = ?').get(poId);
+        if (!existingPo) return sendJson(res, 404, { error: 'Purchase order not found' });
+        if (denyWrongVilla(existingPo.property_id || undefined)) return;
+        // Deleting a delivered order removes only the order record; stock
+        // already received into the warehouse is not rolled back.
+        await db.prepare('DELETE FROM PurchaseOrders WHERE id = ?').run(poId);
+        await logAudit(user.id, 'PO_DELETE', 'PurchaseOrder', poId, `Deleted purchase order`, {
+          villaId: existingPo.property_id || undefined,
+          previousValue: JSON.stringify(existingPo),
         });
         return sendJson(res, 200, { ok: true });
       }
@@ -1698,11 +2329,12 @@ const server = http.createServer(async (req, res) => {
         const overdue = await db
           .prepare(`SELECT * FROM MaintenanceRequests WHERE status != 'Verified' AND due_date IS NOT NULL AND due_date < date('now') ${assignedVillaId ? 'AND property_id = ?' : ''}`)
           .all(...(assignedVillaId ? [assignedVillaId] : []));
+        const overdueAssignee = await resolveAssignee('usr-tech', user.id);
         for (const m of overdue) {
           await db.prepare(
             `INSERT OR IGNORE INTO Alerts (id, property_id, room_id, category, dedupe_key, description, shortage_or_fault, priority, assigned_to, status, due_date)
-             VALUES (?, ?, ?, 'Overdue Maintenance', ?, ?, 'Overdue', 'URGENT', 'usr-tech', 'Open', date('now'))`
-          ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, m.property_id, m.room_id, `overdue-mnt:${m.id}`, `Overdue maintenance: ${m.title}`);
+             VALUES (?, ?, ?, 'Overdue Maintenance', ?, ?, 'Overdue', 'URGENT', ?, 'Open', date('now'))`
+          ).run(`ALT-${crypto.randomUUID().slice(0, 6)}`, m.property_id, m.room_id, `overdue-mnt:${m.id}`, `Overdue maintenance: ${m.title}`, overdueAssignee);
         }
         return sendJson(res, 200, { overdueCount: overdue.length });
       }
@@ -1833,6 +2465,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname.startsWith('/api/ops/reservations/') && pathname.endsWith('/payment') && req.method === 'PATCH') {
+        if (await denyNoPerm('finance', 'edit')) return;
         const resId = pathname.split('/')[4];
         const { paid_gbp } = await readBody(req);
         const amount = Number(paid_gbp);
@@ -1865,6 +2498,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/ops/reports/export' && req.method === 'GET') {
+        if (await denyNoPerm('reports', 'view')) return;
         const kind = url.searchParams.get('kind') || 'bookings';
         const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
         const toCsv = (header, rows) =>
@@ -2096,27 +2730,137 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (pathname === '/api/super/properties' && req.method === 'POST') {
-        const { name, address, region, property_type, bedrooms, max_guests, nightly_rate_gbp } = await readBody(req);
-        if (!name || !address || !region) {
+        const body = await readBody(req);
+        const { name, address, region, property_type, bedrooms, max_guests, nightly_rate_gbp, manager_id, cleaning_fee_gbp, minimum_nights, status, thumbnail, description, is_published } = body;
+        if (!name || !String(name).trim() || !address || !String(address).trim() || !region || !String(region).trim()) {
           return sendJson(res, 400, { error: 'name, address, and region are required' });
         }
+        if (status !== undefined && !['Available', 'Occupied', 'Maintenance', 'Blocked'].includes(status)) {
+          return sendJson(res, 400, { error: 'Invalid property status' });
+        }
+        if (nightly_rate_gbp !== undefined && (!Number.isFinite(Number(nightly_rate_gbp)) || Number(nightly_rate_gbp) < 0)) {
+          return sendJson(res, 400, { error: 'Enter a valid nightly rate (£)' });
+        }
+        if (manager_id) {
+          if (!await db.prepare('SELECT id FROM Users WHERE id = ?').get(manager_id)) {
+            return sendJson(res, 400, { error: 'Invalid manager' });
+          }
+        }
         const id = `VILLA-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
-        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        const slug = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        const effManager = manager_id || (await db.prepare('SELECT id FROM Users WHERE id = ?').get('usr-ops') ? 'usr-ops' : null);
         await db.prepare(
-          `INSERT INTO Properties (id, slug, name, address, region, property_type, manager_id, bedrooms, max_guests, nightly_rate_gbp, status)
-           VALUES (?, ?, ?, ?, ?, ?, 'usr-ops', ?, ?, ?, 'Available')`
-        ).run(id, `${slug}-${id.toLowerCase()}`, name, address, region, property_type || 'Country Estate', Number(bedrooms || 4), Number(max_guests || 8), Number(nightly_rate_gbp || 2000));
-        await logAudit(user.id, 'PROPERTY_CREATE', 'Property', id, `Created ${name}`);
+          `INSERT INTO Properties (id, slug, name, address, region, property_type, manager_id, bedrooms, max_guests, nightly_rate_gbp, cleaning_fee_gbp, minimum_nights, status, thumbnail, description, is_published)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          id,
+          `${slug}-${id.toLowerCase()}`,
+          String(name).trim(),
+          String(address).trim(),
+          String(region).trim(),
+          property_type ? String(property_type).trim() : 'Country Estate',
+          effManager,
+          Number(bedrooms || 4),
+          Number(max_guests || 8),
+          Number(nightly_rate_gbp || 2000),
+          Number(cleaning_fee_gbp ?? 340),
+          Number(minimum_nights ?? 2),
+          status || 'Available',
+          thumbnail !== undefined ? String(thumbnail).trim() || null : null,
+          description !== undefined ? String(description).trim() || null : null,
+          is_published !== undefined ? (is_published ? 1 : 0) : 1
+        );
+        await logAudit(user.id, 'PROPERTY_CREATE', 'Property', id, `Created ${String(name).trim()}`, { villaId: id });
         return sendJson(res, 201, { ok: true, id });
       }
 
       if (pathname.startsWith('/api/super/properties/') && req.method === 'PATCH') {
         const propId = pathname.split('/').pop();
-        const { nightly_rate_gbp, status, is_published } = await readBody(req);
+        const body = await readBody(req);
+        const existing = await db.prepare('SELECT * FROM Properties WHERE id = ?').get(propId);
+        if (!existing) return sendJson(res, 404, { error: 'Property not found' });
+        const { name, address, region, property_type, bedrooms, max_guests, nightly_rate_gbp, manager_id, cleaning_fee_gbp, minimum_nights, status, thumbnail, description, is_published } = body;
+        if (name !== undefined && !String(name).trim()) return sendJson(res, 400, { error: 'Name is required' });
+        if (address !== undefined && !String(address).trim()) return sendJson(res, 400, { error: 'Address is required' });
+        if (region !== undefined && !String(region).trim()) return sendJson(res, 400, { error: 'Region is required' });
+        if (status !== undefined && !['Available', 'Occupied', 'Maintenance', 'Blocked'].includes(status)) {
+          return sendJson(res, 400, { error: 'Invalid property status' });
+        }
+        if (nightly_rate_gbp !== undefined && (!Number.isFinite(Number(nightly_rate_gbp)) || Number(nightly_rate_gbp) < 0)) {
+          return sendJson(res, 400, { error: 'Enter a valid nightly rate (£)' });
+        }
+        if (bedrooms !== undefined && (!Number.isInteger(Number(bedrooms)) || Number(bedrooms) < 0)) {
+          return sendJson(res, 400, { error: 'Bedrooms must be 0 or more' });
+        }
+        if (max_guests !== undefined && (!Number.isInteger(Number(max_guests)) || Number(max_guests) < 1)) {
+          return sendJson(res, 400, { error: 'Max guests must be 1 or more' });
+        }
+        if (minimum_nights !== undefined && (!Number.isInteger(Number(minimum_nights)) || Number(minimum_nights) < 1)) {
+          return sendJson(res, 400, { error: 'Minimum nights must be 1 or more' });
+        }
+        if (cleaning_fee_gbp !== undefined && (!Number.isFinite(Number(cleaning_fee_gbp)) || Number(cleaning_fee_gbp) < 0)) {
+          return sendJson(res, 400, { error: 'Enter a valid cleaning fee (£)' });
+        }
+        if (manager_id !== undefined && manager_id && !await db.prepare('SELECT id FROM Users WHERE id = ?').get(manager_id)) {
+          return sendJson(res, 400, { error: 'Invalid manager' });
+        }
         await db.prepare(
-          "UPDATE Properties SET nightly_rate_gbp = COALESCE(?, nightly_rate_gbp), status = COALESCE(?, status), is_published = COALESCE(?, is_published), updated_at = datetime('now') WHERE id = ?"
-        ).run(nightly_rate_gbp ?? null, status ?? null, is_published ?? null, propId);
-        await logAudit(user.id, 'PROPERTY_UPDATE', 'Property', propId, `Updated property ${propId}`);
+          `UPDATE Properties
+           SET name = COALESCE(?, name), address = COALESCE(?, address), region = COALESCE(?, region),
+               property_type = COALESCE(?, property_type),
+               manager_id = CASE WHEN ? THEN ? ELSE manager_id END,
+               bedrooms = COALESCE(?, bedrooms), max_guests = COALESCE(?, max_guests),
+               nightly_rate_gbp = COALESCE(?, nightly_rate_gbp), cleaning_fee_gbp = COALESCE(?, cleaning_fee_gbp),
+               minimum_nights = COALESCE(?, minimum_nights), status = COALESCE(?, status),
+               thumbnail = ?, description = ?,
+               is_published = COALESCE(?, is_published), updated_at = datetime('now')
+           WHERE id = ?`
+        ).run(
+          name !== undefined ? String(name).trim() : null,
+          address !== undefined ? String(address).trim() : null,
+          region !== undefined ? String(region).trim() : null,
+          property_type !== undefined ? String(property_type).trim() || 'Country Estate' : null,
+          manager_id !== undefined ? 1 : 0,
+          manager_id || null,
+          bedrooms !== undefined ? Number(bedrooms) : null,
+          max_guests !== undefined ? Number(max_guests) : null,
+          nightly_rate_gbp !== undefined ? Number(nightly_rate_gbp) : null,
+          cleaning_fee_gbp !== undefined ? Number(cleaning_fee_gbp) : null,
+          minimum_nights !== undefined ? Number(minimum_nights) : null,
+          status ?? null,
+          thumbnail !== undefined ? String(thumbnail).trim() || null : existing.thumbnail,
+          description !== undefined ? String(description).trim() || null : existing.description,
+          is_published !== undefined ? (is_published ? 1 : 0) : null,
+          propId
+        );
+        await logAudit(user.id, 'PROPERTY_UPDATE', 'Property', propId, `Updated property ${propId}`, {
+          villaId: propId,
+          previousValue: JSON.stringify(existing),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/super/properties/') && req.method === 'DELETE') {
+        const propId = pathname.split('/').pop();
+        const existing = await db.prepare('SELECT * FROM Properties WHERE id = ?').get(propId);
+        if (!existing) return sendJson(res, 404, { error: 'Property not found' });
+        // Confirmed Super Admin delete: the villa and its operational records
+        // (rooms, bookings, tasks, alerts…) are removed together via FK
+        // cascades; the audit trail is preserved with villa_id detached.
+        try {
+          await withTransaction(async () => {
+            await db.prepare('UPDATE Users SET villa_id = NULL WHERE villa_id = ?').run(propId);
+            // Preserve the audit trail but detach it from the removed villa.
+            await db.prepare('UPDATE AuditLogs SET villa_id = NULL WHERE villa_id = ?').run(propId);
+            await db.prepare('DELETE FROM Properties WHERE id = ?').run(propId);
+          });
+        } catch {
+          return sendJson(res, 409, { error: 'This villa is linked to existing records and cannot be deleted.' });
+        }
+        await logAudit(user.id, 'PROPERTY_DELETE', 'Property', propId, `Deleted villa ${existing.name}`, {
+          previousValue: JSON.stringify(existing),
+        });
         return sendJson(res, 200, { ok: true });
       }
 
@@ -2322,6 +3066,58 @@ const server = http.createServer(async (req, res) => {
            ON CONFLICT(slug) DO UPDATE SET title = excluded.title, content_json = excluded.content_json, status = excluded.status, updated_at = datetime('now')`
         ).run(id, slug, title, JSON.stringify(content_json ?? {}), status === 'published' ? 'published' : 'draft');
         await logAudit(user.id, 'CMS_UPDATE', 'CMSPage', slug, `Saved ${slug} (${status || 'draft'})`);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/super/cms/') && req.method === 'DELETE') {
+        const pageId = decodeURIComponent(pathname.split('/').pop());
+        const existing = await db.prepare('SELECT * FROM CMSPages WHERE id = ? OR slug = ?').get(pageId, pageId);
+        if (!existing) return sendJson(res, 404, { error: 'CMS page not found' });
+        await db.prepare('DELETE FROM CMSPages WHERE id = ?').run(existing.id);
+        await logAudit(user.id, 'CMS_DELETE', 'CMSPage', existing.slug, `Deleted CMS page ${existing.slug}`, {
+          previousValue: JSON.stringify({ id: existing.id, slug: existing.slug, title: existing.title }),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/super/alerts/') && req.method === 'PATCH') {
+        const alertId = pathname.split('/').pop();
+        const body = await readBody(req);
+        const { status, priority, assigned_to } = body;
+        const existingAlert = await db.prepare('SELECT * FROM Alerts WHERE id = ?').get(alertId);
+        if (!existingAlert) return sendJson(res, 404, { error: 'Alert not found' });
+        if (status !== undefined && !['Open', 'Acknowledged', 'In Progress', 'Resolved'].includes(status)) {
+          return sendJson(res, 400, { error: 'Invalid alert status' });
+        }
+        if (priority !== undefined && !['CRITICAL', 'URGENT', 'HIGH', 'MEDIUM', 'LOW'].includes(priority)) {
+          return sendJson(res, 400, { error: 'Invalid priority' });
+        }
+        if (assigned_to !== undefined && assigned_to && !await db.prepare('SELECT id FROM Users WHERE id = ?').get(assigned_to)) {
+          return sendJson(res, 400, { error: 'Invalid assignee' });
+        }
+        await db.prepare(
+          `UPDATE Alerts
+           SET status = COALESCE(?, status), priority = COALESCE(?, priority),
+               assigned_to = CASE WHEN ? THEN ? ELSE assigned_to END
+           WHERE id = ?`
+        ).run(status ?? null, priority ?? null, assigned_to !== undefined ? 1 : 0, assigned_to || null, alertId);
+        await logAudit(user.id, 'ALERT_UPDATE', 'Alert', alertId, `Super Admin updated alert`, {
+          villaId: existingAlert.property_id,
+          previousValue: JSON.stringify({ status: existingAlert.status, priority: existingAlert.priority, assigned_to: existingAlert.assigned_to }),
+          newValue: JSON.stringify(body),
+        });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith('/api/super/alerts/') && req.method === 'DELETE') {
+        const alertId = pathname.split('/').pop();
+        const existingAlert = await db.prepare('SELECT * FROM Alerts WHERE id = ?').get(alertId);
+        if (!existingAlert) return sendJson(res, 404, { error: 'Alert not found' });
+        await db.prepare('DELETE FROM Alerts WHERE id = ?').run(alertId);
+        await logAudit(user.id, 'ALERT_DELETE', 'Alert', alertId, `Super Admin deleted alert: ${existingAlert.description}`, {
+          villaId: existingAlert.property_id,
+          previousValue: JSON.stringify(existingAlert),
+        });
         return sendJson(res, 200, { ok: true });
       }
 
@@ -2607,17 +3403,17 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, 400, { error: 'Cannot delete the last Super Administrator account' });
           }
         }
-        // Guest accounts with booking history are protected — deactivate instead.
+        // A linked guest record with bookings is preserved (past stays stay
+        // intact); only a booking-free guest record is removed with the user.
         const linkedGuest = await db.prepare('SELECT id FROM Guests WHERE email = ?').get(existing.email);
+        let linkedGuestBookingCount = 0;
         if (linkedGuest) {
-          const bookingCount = (await db.prepare('SELECT COUNT(*) AS c FROM Reservations WHERE guest_id = ?').get(linkedGuest.id)).c;
-          if (bookingCount > 0) {
-            return sendJson(res, 409, {
-              error: 'This guest has booking history — deactivate the account instead of deleting so past stays are preserved.',
-            });
-          }
+          linkedGuestBookingCount = Number(
+            (await db.prepare('SELECT COUNT(*) AS c FROM Reservations WHERE guest_id = ?').get(linkedGuest.id)).c || 0
+          );
         }
-        // Users with open assigned work are protected — reassign or deactivate instead.
+        // Open assigned work does not block Super Admin deletion: the delete
+        // transaction below unassigns everything (rows stay, assignee cleared).
         let openAssigned = 0;
         for (const sql of [
           "SELECT COUNT(*) AS c FROM HousekeepingTasks WHERE assigned_to = ? AND status != 'Room Ready'",
@@ -2625,12 +3421,7 @@ const server = http.createServer(async (req, res) => {
           "SELECT COUNT(*) AS c FROM Alerts WHERE assigned_to = ? AND status != 'Resolved'",
           "SELECT COUNT(*) AS c FROM Tasks WHERE assigned_to = ? AND status IN ('Pending', 'In Progress')",
         ]) {
-          openAssigned += (await db.prepare(sql).get(targetId)).c;
-        }
-        if (openAssigned > 0) {
-          return sendJson(res, 409, {
-            error: 'This user still has open assigned work — reassign it or deactivate the account instead of deleting.',
-          });
+          openAssigned += Number((await db.prepare(sql).get(targetId)).c || 0);
         }
         try {
           await withTransaction(async () => {
@@ -2640,9 +3431,11 @@ const server = http.createServer(async (req, res) => {
             await db.prepare('UPDATE Alerts SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
             await db.prepare('UPDATE Tasks SET assigned_to = NULL WHERE assigned_to = ?').run(targetId);
             await db.prepare('UPDATE TurnoverInspections SET inspector_id = ? WHERE inspector_id = ?').run(user.id, targetId);
+            await db.prepare('UPDATE StockTransactions SET performed_by = ? WHERE performed_by = ?').run(user.id, targetId);
+            await db.prepare('UPDATE Memberships SET user_id = NULL WHERE user_id = ?').run(targetId);
             await db.prepare('UPDATE AuditLogs SET user_id = NULL WHERE user_id = ?').run(targetId);
             await db.prepare('DELETE FROM Messages WHERE sender_id = ?').run(targetId);
-            if (linkedGuest) {
+            if (linkedGuest && linkedGuestBookingCount === 0) {
               await db.prepare('DELETE FROM Reviews WHERE guest_id = ?').run(linkedGuest.id);
               await db.prepare('DELETE FROM Guests WHERE id = ?').run(linkedGuest.id);
             }
@@ -2654,7 +3447,13 @@ const server = http.createServer(async (req, res) => {
             error: 'This user is linked to existing records and cannot be deleted — deactivate the account instead.',
           });
         }
-        await logAudit(user.id, 'USER_DELETE', 'User', targetId, `Deleted ${existing.email}`);
+        await logAudit(
+          user.id,
+          'USER_DELETE',
+          'User',
+          targetId,
+          `Deleted ${existing.email} (${existing.department || 'user'}${openAssigned > 0 ? `; unassigned ${openAssigned} open item(s)` : ''})`
+        );
         return sendJson(res, 200, { ok: true });
       }
 

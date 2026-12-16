@@ -31,6 +31,12 @@ const BOOKING_STATUS_CLASSES: Record<string, string> = {
   Cancelled: 'border-red-200 bg-red-50 text-red-700',
 };
 
+const fieldLabelClass = 'text-[11px] font-medium uppercase tracking-wider text-[#5B4632]';
+const fieldInputClass =
+  'mt-1 w-full rounded-xl border border-[#EAE0D0] bg-white px-3 py-2 text-sm normal-case tracking-normal text-[#241B13]';
+const fieldSelectClass =
+  'mt-1 w-full rounded-xl border border-[#EAE0D0] bg-white px-3 py-2 text-sm text-[#241B13]';
+
 function userCategoryOf(u: SuperUser): 'super' | 'operations' | 'guest' {
   return u.role_scopes.includes('super') ? 'super' : u.role_names.length > 0 ? 'operations' : 'guest';
 }
@@ -82,6 +88,7 @@ export function SuperAdminPage() {
   const [userEditError, setUserEditError] = useState<string | null>(null);
   const [confirmingDeactivateUserId, setConfirmingDeactivateUserId] = useState<string | null>(null);
   const [confirmingDeleteUserId, setConfirmingDeleteUserId] = useState<string | null>(null);
+  const [deleteUserError, setDeleteUserError] = useState<{ id: string; message: string } | null>(null);
   const [showAddBooking, setShowAddBooking] = useState(false);
   const [newBookingDraft, setNewBookingDraft] = useState({
     property_id: '',
@@ -112,6 +119,24 @@ export function SuperAdminPage() {
   });
   const [bookingEditError, setBookingEditError] = useState<string | null>(null);
   const [confirmingDeleteBookingId, setConfirmingDeleteBookingId] = useState<string | null>(null);
+  const [deleteBookingError, setDeleteBookingError] = useState<{ id: string; message: string } | null>(null);
+  const [showAddProperty, setShowAddProperty] = useState(false);
+  const [newPropertyDraft, setNewPropertyDraft] = useState({
+    name: '',
+    address: '',
+    region: '',
+    property_type: 'Country Estate',
+    bedrooms: '4',
+    max_guests: '8',
+    nightly_rate_gbp: '2000',
+    cleaning_fee_gbp: '340',
+    minimum_nights: '2',
+    manager_id: '',
+    description: '',
+  });
+  const [newPropertyError, setNewPropertyError] = useState<string | null>(null);
+  const [confirmingDeleteAlertId, setConfirmingDeleteAlertId] = useState<string | null>(null);
+  const [actingAlertId, setActingAlertId] = useState<string | null>(null);
 
   const filteredProperties = useMemo(() => {
     if (!data) return [];
@@ -373,11 +398,16 @@ export function SuperAdminPage() {
       await adminApi.deleteSuperUser(target.id);
       setConfirmingDeleteUserId(null);
       setConfirmingDeactivateUserId(null);
+      setDeleteUserError(null);
       await loadUsers();
       await loadSuper();
       showSuccess(`User deleted: ${target.full_name} (${target.email}) has been permanently removed.`);
     } catch (err) {
-      showActionError(err, 'Failed to delete user.');
+      // Surface inline at the row (the page banner is off-screen from here).
+      setDeleteUserError({
+        id: target.id,
+        message: err instanceof Error ? err.message : 'Failed to delete user.',
+      });
     }
   };
 
@@ -476,12 +506,16 @@ export function SuperAdminPage() {
     try {
       await adminApi.deleteSuperReservation(booking.id);
       setConfirmingDeleteBookingId(null);
+      setDeleteBookingError(null);
       if (editingBookingId === booking.id) setEditingBookingId(null);
       await loadBookings();
       await loadSuper();
       showSuccess(`Booking deleted: ${booking.id} (${booking.guest_name}).`);
     } catch (err) {
-      showActionError(err, 'Failed to delete booking.');
+      setDeleteBookingError({
+        id: booking.id,
+        message: err instanceof Error ? err.message : 'Failed to delete booking.',
+      });
     }
   };
 
@@ -544,7 +578,81 @@ export function SuperAdminPage() {
     const action = searchParams.get('action');
     if (action === 'new-booking') setShowAddBooking(true);
     if (action === 'new-user') setShowAddUser(true);
+    if (action === 'new-property') setShowAddProperty(true);
   }, [searchParams]);
+
+  const handleCreateProperty = async () => {
+    const d = newPropertyDraft;
+    if (!d.name.trim() || !d.address.trim() || !d.region.trim()) {
+      setNewPropertyError('Name, address and region are required.');
+      return;
+    }
+    const rate = Number(d.nightly_rate_gbp);
+    const bedrooms = Number(d.bedrooms);
+    const maxGuests = Number(d.max_guests);
+    const cleaningFee = Number(d.cleaning_fee_gbp);
+    const minimumNights = Number(d.minimum_nights);
+    if (!Number.isFinite(rate) || rate < 0 || !Number.isInteger(bedrooms) || bedrooms < 0 || !Number.isInteger(maxGuests) || maxGuests < 1) {
+      setNewPropertyError('Enter a valid nightly rate (£), bedrooms and max guests.');
+      return;
+    }
+    if (!Number.isFinite(cleaningFee) || cleaningFee < 0 || !Number.isInteger(minimumNights) || minimumNights < 1) {
+      setNewPropertyError('Enter a valid cleaning fee (£) and minimum nights.');
+      return;
+    }
+    try {
+      const res = await adminApi.createSuperProperty({
+        name: d.name.trim(),
+        address: d.address.trim(),
+        region: d.region.trim(),
+        property_type: d.property_type.trim() || 'Country Estate',
+        bedrooms,
+        max_guests: maxGuests,
+        nightly_rate_gbp: rate,
+        cleaning_fee_gbp: cleaningFee,
+        minimum_nights: minimumNights,
+        manager_id: d.manager_id || null,
+        description: d.description.trim() || null,
+      });
+      setNewPropertyDraft({
+        name: '', address: '', region: '', property_type: 'Country Estate', bedrooms: '4', max_guests: '8',
+        nightly_rate_gbp: '2000', cleaning_fee_gbp: '340', minimum_nights: '2', manager_id: '', description: '',
+      });
+      setNewPropertyError(null);
+      setShowAddProperty(false);
+      await loadSuper();
+      showSuccess(`Villa created: ${d.name.trim()} (${res.id}). Open it to add rooms and details.`);
+    } catch (err) {
+      setNewPropertyError(err instanceof Error ? err.message : 'Failed to create villa.');
+    }
+  };
+
+  const handleAlertStatus = async (alertId: string, status: string) => {
+    setActingAlertId(alertId);
+    try {
+      await adminApi.updateSuperAlert(alertId, { status });
+      showSuccess(`Alert updated: status → ${status}.`);
+      await loadSuper();
+    } catch (err) {
+      showActionError(err, 'Failed to update alert.');
+    } finally {
+      setActingAlertId(null);
+    }
+  };
+
+  const handleDeleteAlert = async (alertId: string, label: string) => {
+    setActingAlertId(alertId);
+    try {
+      await adminApi.deleteSuperAlert(alertId);
+      setConfirmingDeleteAlertId(null);
+      showSuccess(`Alert deleted: ${label}.`);
+      await loadSuper();
+    } catch (err) {
+      showActionError(err, 'Failed to delete alert.');
+    } finally {
+      setActingAlertId(null);
+    }
+  };
 
   if (!user || !data) {
     return (
@@ -632,17 +740,91 @@ export function SuperAdminPage() {
                   Click any villa to open its full detail page — rooms, bookings, alerts and housekeeping.
                 </p>
               </div>
-              <div className="relative w-full sm:w-64">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5B4632]" />
-                <input
-                  type="text"
-                  value={propSearch}
-                  onChange={(e) => setPropSearch(e.target.value)}
-                  placeholder="Search villa, region, manager..."
-                  className="w-full rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] py-2 pr-3 pl-9 text-xs text-[#241B13]"
-                />
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-full sm:w-64">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5B4632]" />
+                  <input
+                    type="text"
+                    value={propSearch}
+                    onChange={(e) => setPropSearch(e.target.value)}
+                    placeholder="Search villa, region, manager..."
+                    className="w-full rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] py-2 pr-3 pl-9 text-xs text-[#241B13]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddProperty((v) => !v);
+                    setNewPropertyError(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> New Villa
+                </button>
               </div>
             </div>
+            {showAddProperty && (
+              <div className="mt-4 rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <label className={fieldLabelClass}>
+                    Name
+                    <input type="text" autoFocus value={newPropertyDraft.name} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, name: e.target.value }))} placeholder="e.g. Hartwell Manor" className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Address
+                    <input type="text" value={newPropertyDraft.address} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, address: e.target.value }))} className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Region
+                    <input type="text" value={newPropertyDraft.region} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, region: e.target.value }))} placeholder="e.g. Cotswolds" className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Property Type
+                    <input type="text" value={newPropertyDraft.property_type} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, property_type: e.target.value }))} className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Bedrooms
+                    <input type="number" min={0} value={newPropertyDraft.bedrooms} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, bedrooms: e.target.value }))} className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Max Guests
+                    <input type="number" min={1} value={newPropertyDraft.max_guests} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, max_guests: e.target.value }))} className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Nightly Rate (£)
+                    <input type="number" min={0} step="any" value={newPropertyDraft.nightly_rate_gbp} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, nightly_rate_gbp: e.target.value }))} className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Cleaning Fee (£)
+                    <input type="number" min={0} step="any" value={newPropertyDraft.cleaning_fee_gbp} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, cleaning_fee_gbp: e.target.value }))} className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Minimum Nights
+                    <input type="number" min={1} value={newPropertyDraft.minimum_nights} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, minimum_nights: e.target.value }))} className={fieldInputClass} />
+                  </label>
+                  <label className={fieldLabelClass}>
+                    Manager
+                    <select value={newPropertyDraft.manager_id} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, manager_id: e.target.value }))} className={fieldSelectClass}>
+                      <option value="">Default manager</option>
+                      {users.filter((u) => u.is_active === 1).map((u) => (
+                        <option key={u.id} value={u.id}>{u.full_name} ({u.email})</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className={fieldLabelClass + ' sm:col-span-2'}>
+                    Description
+                    <input type="text" value={newPropertyDraft.description} onChange={(e) => setNewPropertyDraft((d) => ({ ...d, description: e.target.value }))} className={fieldInputClass} />
+                  </label>
+                </div>
+                {newPropertyError && (
+                  <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">{newPropertyError}</p>
+                )}
+                <div className="mt-3 flex gap-2">
+                  <button type="button" onClick={handleCreateProperty} className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]">Create Villa</button>
+                  <button type="button" onClick={() => { setShowAddProperty(false); setNewPropertyError(null); }} className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">Cancel</button>
+                </div>
+              </div>
+            )}
             <div className="mt-4 overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
@@ -1062,19 +1244,21 @@ export function SuperAdminPage() {
                       </td>
                       <td className="py-3 pr-4 text-xs text-[#5B4632]">{formatDateDdMmYyyy(u.created_at)}</td>
                       <td className="py-3">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => startEditUser(u)}
-                            className="rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
-                          >
-                            Edit
-                          </button>
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          {confirmingDeleteUserId !== u.id && confirmingDeactivateUserId !== u.id && (
+                            <button
+                              type="button"
+                              onClick={() => startEditUser(u)}
+                              className="rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                            >
+                              Edit
+                            </button>
+                          )}
                           {u.id === user.id ? (
                             <Badge tone="gold">You</Badge>
                           ) : (
                             <>
-                              {u.is_active ? (
+                              {confirmingDeleteUserId === u.id ? null : u.is_active ? (
                             confirmingDeactivateUserId === u.id ? (
                               <>
                                 <span className="text-[10px] font-medium uppercase tracking-wider text-red-700">
@@ -1083,7 +1267,7 @@ export function SuperAdminPage() {
                                 <button
                                   type="button"
                                   onClick={() => handleSetUserActive(u, false)}
-                                  className="rounded-lg bg-red-700 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white hover:bg-red-800"
+                                  className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white hover:bg-red-800"
                                 >
                                   Yes, Deactivate
                                 </button>
@@ -1118,19 +1302,19 @@ export function SuperAdminPage() {
                               )}
                               {confirmingDeleteUserId === u.id ? (
                                 <>
-                                  <span className="text-[10px] font-medium uppercase tracking-wider text-red-700">
-                                    Delete?
-                                  </span>
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteUser(u)}
-                                    className="rounded-lg bg-red-700 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white hover:bg-red-800"
+                                    className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white hover:bg-red-800"
                                   >
                                     Yes, Delete
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setConfirmingDeleteUserId(null)}
+                                    onClick={() => {
+                                      setConfirmingDeleteUserId(null);
+                                      setDeleteUserError(null);
+                                    }}
                                     className="rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
                                   >
                                     Keep
@@ -1140,6 +1324,7 @@ export function SuperAdminPage() {
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    setDeleteUserError(null);
                                     setConfirmingDeleteUserId(u.id);
                                     setConfirmingDeactivateUserId(null);
                                   }}
@@ -1151,6 +1336,11 @@ export function SuperAdminPage() {
                             </>
                           )}
                         </div>
+                        {deleteUserError?.id === u.id && (
+                          <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                            {deleteUserError.message}
+                          </p>
+                        )}
                       </td>
                         </tr>
                       </Fragment>
@@ -1160,9 +1350,9 @@ export function SuperAdminPage() {
               </table>
             </div>
             <p className="mt-4 text-[11px] text-[#5B4632]">
-              Deactivated users cannot sign in. Deleting permanently removes an account — users with booking
-              history or open assigned work are protected and must be deactivated instead, so past stays and
-              audit history stay preserved.
+              Deactivated users cannot sign in. Deleting permanently removes an account and unassigns any open
+              work (maintenance, housekeeping, alerts stay in the system, unassigned). Guest booking history is
+              preserved when the linked account is deleted.
             </p>
           </section>
         )}
@@ -1597,29 +1787,31 @@ export function SuperAdminPage() {
                         </span>
                       </td>
                       <td className="py-3">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => startEditBooking(b)}
-                            className="whitespace-nowrap rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
-                          >
-                            Edit
-                          </button>
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          {confirmingDeleteBookingId !== b.id && (
+                            <button
+                              type="button"
+                              onClick={() => startEditBooking(b)}
+                              className="whitespace-nowrap rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                            >
+                              Edit
+                            </button>
+                          )}
                           {confirmingDeleteBookingId === b.id ? (
                             <>
-                              <span className="whitespace-nowrap text-[10px] font-medium uppercase tracking-wider text-red-700">
-                                Delete booking?
-                              </span>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteBooking(b)}
-                                className="whitespace-nowrap rounded-lg bg-red-700 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white hover:bg-red-800"
+                                className="whitespace-nowrap rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white hover:bg-red-800"
                               >
                                 Yes, Delete
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setConfirmingDeleteBookingId(null)}
+                                onClick={() => {
+                                  setConfirmingDeleteBookingId(null);
+                                  setDeleteBookingError(null);
+                                }}
                                 className="whitespace-nowrap rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
                               >
                                 Keep
@@ -1628,7 +1820,10 @@ export function SuperAdminPage() {
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setConfirmingDeleteBookingId(b.id)}
+                              onClick={() => {
+                                setDeleteBookingError(null);
+                                setConfirmingDeleteBookingId(b.id);
+                              }}
                               aria-label={`Delete booking ${b.id}`}
                               title="Delete booking"
                               className="rounded-lg border border-red-300 bg-[#FAF6EE] p-1.5 text-red-700 hover:bg-red-50"
@@ -1637,6 +1832,11 @@ export function SuperAdminPage() {
                             </button>
                           )}
                         </div>
+                        {deleteBookingError?.id === b.id && (
+                          <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                            {deleteBookingError.message}
+                          </p>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -1920,17 +2120,55 @@ export function SuperAdminPage() {
                       </p>
                     )}
                   </div>
-                  <span
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium uppercase tracking-wider ${
-                      a.status === 'Resolved'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                        : a.status === 'Acknowledged' || a.status === 'In Progress'
-                          ? 'border-amber-200 bg-amber-50 text-amber-900'
-                          : 'border-red-200 bg-red-50 text-red-900'
-                    }`}
-                  >
-                    {a.status === 'Open' ? 'Action Required' : a.status}
-                  </span>
+                  <div className="flex items-center gap-2 whitespace-nowrap">
+                    <select
+                      value={a.status}
+                      disabled={actingAlertId === a.id}
+                      onChange={(e) => handleAlertStatus(a.id, e.target.value)}
+                      aria-label={`Status for alert ${a.description}`}
+                      className={`rounded-xl border px-3 py-1.5 text-xs font-medium uppercase tracking-wider focus:outline-none disabled:opacity-50 ${
+                        a.status === 'Resolved'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                          : a.status === 'Acknowledged' || a.status === 'In Progress'
+                            ? 'border-amber-200 bg-amber-50 text-amber-900'
+                            : 'border-red-200 bg-red-50 text-red-900'
+                      }`}
+                    >
+                      <option value="Open">Action Required</option>
+                      <option value="Acknowledged">Acknowledged</option>
+                      <option value="In Progress">In Progress</option>
+                      <option value="Resolved">Resolved</option>
+                    </select>
+                    {confirmingDeleteAlertId === a.id ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={actingAlertId === a.id}
+                          onClick={() => handleDeleteAlert(a.id, a.description)}
+                          className="rounded-lg bg-red-700 px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-white disabled:opacity-50"
+                        >
+                          Yes, Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingDeleteAlertId(null)}
+                          className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                        >
+                          Keep
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingDeleteAlertId(a.id)}
+                        aria-label={`Delete alert ${a.description}`}
+                        title="Delete alert"
+                        className="rounded-lg border border-red-200 bg-white p-1.5 text-red-700 hover:border-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

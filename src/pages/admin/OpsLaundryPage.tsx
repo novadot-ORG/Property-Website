@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw, Search } from 'lucide-react';
-import { adminApi, getAdminToken } from '@/services/api/admin.api';
+import { adminApi, getAdminToken, hasAdminPermission, type AdminUser } from '@/services/api/admin.api';
 import { PageHead } from '@/components/common/PageHead';
 import { TimeInput } from '@/components/ui/TimeInput';
 import { useActiveVilla } from '@/hooks/useActiveVilla';
@@ -45,6 +45,16 @@ export function OpsLaundryPage() {
   });
   const [addError, setAddError] = useState<string | null>(null);
   const [actingRecordId, setActingRecordId] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
+  const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+  const [recordDraft, setRecordDraft] = useState({ property_id: '', item_id: '', quantity: '1', stage: 'Dirty' });
+  const [recordEditError, setRecordEditError] = useState<string | null>(null);
+  const [confirmingDeleteRecordId, setConfirmingDeleteRecordId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<{ id: string; message: string } | null>(null);
+
+  const canCreateLaundry = hasAdminPermission(currentUser, 'laundry', 'create');
+  const canEditLaundry = hasAdminPermission(currentUser, 'laundry', 'edit');
+  const canDeleteLaundry = hasAdminPermission(currentUser, 'laundry', 'delete');
 
   const loadData = useCallback(async () => {
     const [laundryRes, summaryRes, propsRes, stockRes] = await Promise.all([
@@ -79,6 +89,7 @@ export function OpsLaundryPage() {
           navigate('/admin/operations', { replace: true });
           return;
         }
+        if (!cancelled) setCurrentUser(res.user);
         try {
           await loadData();
         } catch (err) {
@@ -120,6 +131,67 @@ export function OpsLaundryPage() {
     } catch (err) {
       setBanner(null);
       setError(err instanceof Error ? err.message : 'Failed to update laundry stage.');
+    } finally {
+      setActingRecordId(null);
+    }
+  };
+
+  const startEditRecord = (record: LaundryRecord) => {
+    setEditingRecordId(record.id);
+    setConfirmingDeleteRecordId(null);
+    setRecordEditError(null);
+    setRecordDraft({
+      property_id: record.property_id,
+      item_id: record.item_id,
+      quantity: String(record.quantity),
+      stage: record.stage,
+    });
+  };
+
+  const handleSaveRecordEdit = async () => {
+    if (!editingRecordId) return;
+    if (!recordDraft.property_id) {
+      setRecordEditError('Select a property.');
+      return;
+    }
+    if (!recordDraft.item_id) {
+      setRecordEditError('Select an item.');
+      return;
+    }
+    const quantity = Number(recordDraft.quantity);
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      setRecordEditError('Quantity must be 1 or more.');
+      return;
+    }
+    try {
+      await adminApi.updateLaundry(editingRecordId, {
+        property_id: recordDraft.property_id,
+        item_id: recordDraft.item_id,
+        quantity,
+        stage: recordDraft.stage,
+      });
+      setBanner(`Laundry record updated: ${quantity} unit(s) at stage ${recordDraft.stage}.`);
+      setError(null);
+      setEditingRecordId(null);
+      setRecordEditError(null);
+      await loadData();
+    } catch (err) {
+      setRecordEditError(err instanceof Error ? err.message : 'Failed to update laundry record.');
+    }
+  };
+
+  const handleDeleteRecord = async (record: LaundryRecord) => {
+    setActingRecordId(record.id);
+    try {
+      await adminApi.deleteLaundry(record.id);
+      setConfirmingDeleteRecordId(null);
+      setDeleteError(null);
+      if (editingRecordId === record.id) setEditingRecordId(null);
+      setBanner(`Laundry record deleted: ${record.item_name} x${record.quantity} (${record.id}).`);
+      setError(null);
+      await loadData();
+    } catch (err) {
+      setDeleteError({ id: record.id, message: err instanceof Error ? err.message : 'Failed to delete laundry record.' });
     } finally {
       setActingRecordId(null);
     }
@@ -199,16 +271,18 @@ export function OpsLaundryPage() {
             >
               <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowAddRecord((v) => !v);
-                setAddError(null);
-              }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
-            >
-              <Plus className="h-3.5 w-3.5" /> New Laundry Record
-            </button>
+            {canCreateLaundry && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddRecord((v) => !v);
+                  setAddError(null);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
+              >
+                <Plus className="h-3.5 w-3.5" /> New Laundry Record
+              </button>
+            )}
           </div>
         </div>
 
@@ -243,7 +317,46 @@ export function OpsLaundryPage() {
           </div>
         )}
 
-        {showAddRecord && (
+        {editingRecordId && (
+          <div className="rounded-xl border border-[#C8792C]/50 bg-[#FAF6EE] p-4">
+            <p className="text-xs font-medium uppercase tracking-wider text-[#9A5A17]">Editing Record {editingRecordId}</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className={fieldLabelClass}>
+                Property
+                <select value={recordDraft.property_id} onChange={(e) => setRecordDraft((d) => ({ ...d, property_id: e.target.value }))} className={fieldSelectClass}>
+                  <option value="">Select property</option>
+                  {properties.map((p) => (<option key={p.id} value={p.id}>{p.name}</option>))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Item
+                <select value={recordDraft.item_id} onChange={(e) => setRecordDraft((d) => ({ ...d, item_id: e.target.value }))} className={fieldSelectClass}>
+                  <option value="">Select item</option>
+                  {items.map((item) => (<option key={item.item_id} value={item.item_id}>{item.item_name} ({item.unit})</option>))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Quantity
+                <input type="number" min={1} value={recordDraft.quantity} onChange={(e) => setRecordDraft((d) => ({ ...d, quantity: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Stage
+                <select value={recordDraft.stage} onChange={(e) => setRecordDraft((d) => ({ ...d, stage: e.target.value }))} className={fieldSelectClass}>
+                  {LAUNDRY_STAGES.map((s) => (<option key={s} value={s}>{s}</option>))}
+                </select>
+              </label>
+            </div>
+            {recordEditError && (
+              <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">{recordEditError}</p>
+            )}
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={handleSaveRecordEdit} className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]">Save Record</button>
+              <button type="button" onClick={() => { setEditingRecordId(null); setRecordEditError(null); }} className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">Cancel</button>
+            </div>
+          </div>
+        )}
+
+        {showAddRecord && canCreateLaundry && (
           <div className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <label className={fieldLabelClass}>
@@ -406,7 +519,8 @@ export function OpsLaundryPage() {
                     <th className="py-3 pr-4">Clothes</th>
                     <th className="py-3 pr-4">Arrived Time</th>
                     <th className="py-3 pr-4">Expected Time</th>
-                    <th className="py-3">Stage</th>
+                    <th className="py-3 pr-4">Stage</th>
+                    <th className="py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EAE0D0]/60">
@@ -430,10 +544,10 @@ export function OpsLaundryPage() {
                               ).toISOString()
                             )}
                       </td>
-                      <td className="py-3">
+                      <td className="whitespace-nowrap py-3 pr-4">
                         <select
                           value={record.stage}
-                          disabled={actingRecordId === record.id}
+                          disabled={actingRecordId === record.id || !canEditLaundry}
                           onChange={(e) => handleStageChange(record, e.target.value)}
                           aria-label={`Stage for ${record.item_name} record ${record.id}`}
                           className={`rounded-lg border px-2 py-1.5 text-xs ${record.stage === 'Damaged' || record.stage === 'Missing'
@@ -447,6 +561,48 @@ export function OpsLaundryPage() {
                             </option>
                           ))}
                         </select>
+                      </td>
+                      <td className="py-3">
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          {canEditLaundry && confirmingDeleteRecordId !== record.id && (
+                            <button type="button" onClick={() => startEditRecord(record)} className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
+                              Edit
+                            </button>
+                          )}
+                          {canDeleteLaundry &&
+                            (confirmingDeleteRecordId === record.id ? (
+                              <>
+                                <button type="button" disabled={actingRecordId === record.id} onClick={() => handleDeleteRecord(record)} className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white disabled:opacity-50">
+                                  Yes, Delete
+                                </button>
+                                <button type="button" onClick={() => {
+                                        setConfirmingDeleteRecordId(null);
+                                        setDeleteError(null);
+                                      }} className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">
+                                  Keep
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteError(null);
+                                  setConfirmingDeleteRecordId(record.id);
+                                  setEditingRecordId((cur) => (cur === record.id ? null : cur));
+                                }}
+                                aria-label={`Delete laundry record ${record.id}`}
+                                title="Delete record"
+                                className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                              >
+                                Delete
+                              </button>
+                            ))}
+                        </div>
+                      {deleteError?.id === record.id && (
+                        <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                          {deleteError.message}
+                        </p>
+                      )}
                       </td>
                     </tr>
                   ))}

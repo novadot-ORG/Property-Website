@@ -92,7 +92,15 @@ export async function getUserWithRoles(userId) {
        ORDER BY p.id ASC`
     )
     .all(userId);
-  return { ...user, roles, assignedVillas };
+  const permissions = await db
+    .prepare(
+      `SELECT DISTINCT p.module, p.action FROM Permissions p
+       JOIN RolePermissions rp ON rp.permission_id = p.id
+       JOIN UserRoles ur ON ur.role_id = rp.role_id
+       WHERE ur.user_id = ?`
+    )
+    .all(userId);
+  return { ...user, roles, assignedVillas, permissions };
 }
 
 export async function authenticateRequest(req) {
@@ -112,6 +120,13 @@ export function hasScope(user, requiredScope) {
     return user.roles.some((r) => r.scope === 'super');
   }
   return false;
+}
+
+export function can(user, module, action) {
+  if (!user?.roles) return false;
+  if (hasScope(user, 'super')) return true;
+  const permissions = Array.isArray(user.permissions) ? user.permissions : [];
+  return permissions.some((p) => p.module === module && p.action === action);
 }
 
 export function canAccessVilla(user, villaId) {

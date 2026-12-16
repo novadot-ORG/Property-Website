@@ -1,7 +1,14 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronDown, RefreshCw, Search } from 'lucide-react';
-import { adminApi, getAdminToken, type OpsGuest, type SuperReservation } from '@/services/api/admin.api';
+import {
+  adminApi,
+  getAdminToken,
+  hasAdminPermission,
+  type AdminUser,
+  type OpsGuest,
+  type SuperReservation,
+} from '@/services/api/admin.api';
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy } from '@/utils/date';
 import { PageHead } from '@/components/common/PageHead';
@@ -14,6 +21,10 @@ const BOOKING_STATUS_CLASSES: Record<string, string> = {
   'Checked-Out': 'border-[#EAE0D0] bg-[#FAF6EE] text-[#5B4632]',
   Cancelled: 'border-red-200 bg-red-50 text-red-700',
 };
+
+const fieldLabelClass = 'text-[11px] font-medium uppercase tracking-wider text-[#5B4632]';
+const fieldInputClass =
+  'mt-1 w-full rounded-xl border border-[#EAE0D0] bg-white px-3 py-2 text-sm normal-case tracking-normal text-[#241B13]';
 
 function nightsBetween(from: string, to: string): number {
   const n = Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86400000);
@@ -29,6 +40,17 @@ export function OpsGuestsPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [expandedGuestId, setExpandedGuestId] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [editingGuestId, setEditingGuestId] = useState<string | null>(null);
+  const [guestDraft, setGuestDraft] = useState({ full_name: '', email: '', phone: '', preferences: '' });
+  const [guestEditError, setGuestEditError] = useState<string | null>(null);
+  const [confirmingDeleteGuestId, setConfirmingDeleteGuestId] = useState<string | null>(null);
+  const [actingGuestId, setActingGuestId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<{ id: string; message: string } | null>(null);
+
+  const canEditGuests = hasAdminPermission(currentUser, 'guests', 'edit');
+  const canDeleteGuests = hasAdminPermission(currentUser, 'guests', 'delete');
 
   const loadData = useCallback(async () => {
     const [guestsRes, bookingsRes] = await Promise.all([adminApi.getOpsGuests(), adminApi.getOpsReservations()]);
@@ -50,6 +72,7 @@ export function OpsGuestsPage() {
           navigate('/admin/operations', { replace: true });
           return;
         }
+        if (!cancelled) setCurrentUser(res.user);
         try {
           await loadData();
         } catch (err) {
@@ -99,6 +122,62 @@ export function OpsGuestsPage() {
     );
   }, [villaGuests, search]);
 
+  const startEditGuest = (guest: OpsGuest) => {
+    setEditingGuestId(guest.id);
+    setConfirmingDeleteGuestId(null);
+    setGuestEditError(null);
+    setGuestDraft({
+      full_name: guest.full_name,
+      email: guest.email,
+      phone: guest.phone ?? '',
+      preferences: guest.preferences ?? '',
+    });
+  };
+
+  const handleSaveGuest = async () => {
+    if (!editingGuestId) return;
+    if (!guestDraft.full_name.trim() || !guestDraft.email.trim()) {
+      setGuestEditError('Full name and email are required.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestDraft.email.trim())) {
+      setGuestEditError('Please enter a valid email address.');
+      return;
+    }
+    try {
+      await adminApi.updateOpsGuest(editingGuestId, {
+        full_name: guestDraft.full_name.trim(),
+        email: guestDraft.email.trim(),
+        phone: guestDraft.phone.trim() || null,
+        preferences: guestDraft.preferences.trim() || null,
+      });
+      setBanner(`Guest updated: ${guestDraft.full_name.trim()}.`);
+      setError(null);
+      setEditingGuestId(null);
+      setGuestEditError(null);
+      await loadData();
+    } catch (err) {
+      setGuestEditError(err instanceof Error ? err.message : 'Failed to update guest.');
+    }
+  };
+
+  const handleDeleteGuest = async (guest: OpsGuest) => {
+    setActingGuestId(guest.id);
+    try {
+      await adminApi.deleteOpsGuest(guest.id);
+      setConfirmingDeleteGuestId(null);
+      setDeleteError(null);
+      if (editingGuestId === guest.id) setEditingGuestId(null);
+      setBanner(`Guest deleted: ${guest.full_name} (${guest.email}).`);
+      setError(null);
+      await loadData();
+    } catch (err) {
+      setDeleteError({ id: guest.id, message: err instanceof Error ? err.message : 'Failed to delete guest.' });
+    } finally {
+      setActingGuestId(null);
+    }
+  };
+
   const totalSpent = guests.reduce((sum, g) => sum + Number(g.total_spent_gbp || 0), 0);
   const guestsWithBookings = guests.filter((g) => g.booking_count > 0).length;
 
@@ -129,9 +208,58 @@ export function OpsGuestsPage() {
           </button>
         </div>
 
+        {banner && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+            {banner}
+          </div>
+        )}
         {error && (
           <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
             {error}
+          </div>
+        )}
+
+        {editingGuestId && (
+          <div className="rounded-xl border border-[#C8792C]/50 bg-[#FAF6EE] p-4">
+            <p className="text-xs font-medium uppercase tracking-wider text-[#9A5A17]">Editing Guest {editingGuestId}</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className={fieldLabelClass}>
+                Full Name
+                <input type="text" value={guestDraft.full_name} onChange={(e) => setGuestDraft((d) => ({ ...d, full_name: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Email
+                <input type="email" value={guestDraft.email} onChange={(e) => setGuestDraft((d) => ({ ...d, email: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Phone
+                <input type="tel" value={guestDraft.phone} onChange={(e) => setGuestDraft((d) => ({ ...d, phone: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Preferences
+                <input type="text" value={guestDraft.preferences} onChange={(e) => setGuestDraft((d) => ({ ...d, preferences: e.target.value }))} className={fieldInputClass} />
+              </label>
+            </div>
+            {guestEditError && (
+              <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">
+                {guestEditError}
+              </p>
+            )}
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={handleSaveGuest} className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]">
+                Save Guest
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingGuestId(null);
+                  setGuestEditError(null);
+                }}
+                className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         )}
 
@@ -164,7 +292,7 @@ export function OpsGuestsPage() {
                     <th className="py-3 pr-4">Total Spent</th>
                     <th className="py-3 pr-4">Last Stay</th>
                     <th className="py-3 pr-4">Preferences</th>
-                    <th className="py-3">Details</th>
+                    <th className="py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EAE0D0]/60">
@@ -195,16 +323,69 @@ export function OpsGuestsPage() {
                             {guest.preferences || '—'}
                           </td>
                           <td className="py-3">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedGuestId(expanded ? null : guest.id)}
-                              aria-expanded={expanded}
-                              aria-label={`${expanded ? 'Hide' : 'Show'} bookings for ${guest.full_name}`}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
-                            >
-                              Bookings
-                              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
-                            </button>
+                            <div className="flex items-center gap-1.5 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedGuestId(expanded ? null : guest.id)}
+                                aria-expanded={expanded}
+                                aria-label={`${expanded ? 'Hide' : 'Show'} bookings for ${guest.full_name}`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                              >
+                                Bookings
+                                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                              </button>
+                              {canEditGuests && confirmingDeleteGuestId !== guest.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => startEditGuest(guest)}
+                                  className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                                >
+                                  Edit
+                                </button>
+                              )}
+                              {canDeleteGuests &&
+                                (confirmingDeleteGuestId === guest.id ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={actingGuestId === guest.id}
+                                      onClick={() => handleDeleteGuest(guest)}
+                                      className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white disabled:opacity-50"
+                                    >
+                                      Yes, Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setConfirmingDeleteGuestId(null);
+                                        setDeleteError(null);
+                                      }}
+                                      className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                                    >
+                                      Keep
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDeleteError(null);
+                                      setConfirmingDeleteGuestId(guest.id);
+                                      setEditingGuestId((cur) => (cur === guest.id ? null : cur));
+                                    }}
+                                    aria-label={`Delete guest ${guest.full_name}`}
+                                    title="Delete guest"
+                                    className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                                  >
+                                    Delete
+                                  </button>
+                                ))}
+                            </div>
+                            {deleteError?.id === guest.id && (
+                              <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                                {deleteError.message}
+                              </p>
+                            )}
                           </td>
                         </tr>
                         {expanded && (

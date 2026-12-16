@@ -107,8 +107,8 @@ export function StickyBookingPanel({
   const todayIso = todayIsoLocal();
   const [checkIn, setCheckIn] = useState(initialCheckIn || pendingBooking?.checkIn || '');
   const [checkOut, setCheckOut] = useState(initialCheckOut || pendingBooking?.checkOut || '');
-  const [checkInTime, setCheckInTime] = useState(pendingBooking?.checkInTime || '');
-  const [checkOutTime, setCheckOutTime] = useState(pendingBooking?.checkOutTime || '');
+  const [checkInTime, setCheckInTime] = useState(pendingBooking?.checkInTime || '12:00');
+  const [checkOutTime, setCheckOutTime] = useState(pendingBooking?.checkOutTime || '11:00');
   const [adults, setAdults] = useState(pendingBooking?.adults || 2);
   const [children, setChildren] = useState(pendingBooking?.children ?? 0);
   const [specialRequests, setSpecialRequests] = useState(pendingBooking?.specialRequests ?? '');
@@ -214,7 +214,7 @@ export function StickyBookingPanel({
 
   const localPricing = computeBookingPricingLocal({
     nightlyRateGbp: villa.nightlyRateGbp,
-    cleaningFeeGbp: villa.cleaningFeeGbp,
+    cleaningFeeGbp: 0,
     minimumNights: villa.minimumNights,
     maxGuests: villa.maxGuests,
     nights,
@@ -628,7 +628,7 @@ export function StickyBookingPanel({
             </div>
           )}
 
-          {nights > 0 && (
+          {nights > 0 && Boolean(checkInTime) && Boolean(checkOutTime) && (
             <div className="space-y-1.5 border-t border-[#E7E3DA] pt-3 text-sm text-[#343832]">
               <div className="flex items-baseline justify-between gap-3">
                 <span>
@@ -642,10 +642,6 @@ export function StickyBookingPanel({
                   <span className="shrink-0 whitespace-nowrap tabular-nums">−{formatCurrencyGbp(discountAmount)}</span>
                 </div>
               )}
-              <div className="flex items-baseline justify-between gap-3">
-                <span>Estate preparation &amp; linen</span>
-                <span className="shrink-0 whitespace-nowrap tabular-nums">{formatCurrencyGbp(pricing.cleaningFeeGbp)}</span>
-              </div>
               <div className="flex items-baseline justify-between gap-3 border-t border-[#E7E3DA] pt-2 font-medium text-[#171916]">
                 <span>Estimated Total</span>
                 <span className="shrink-0 whitespace-nowrap font-sans text-xl font-semibold tabular-nums">

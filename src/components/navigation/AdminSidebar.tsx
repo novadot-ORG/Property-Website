@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ACTIVE_VILLA_STORAGE_KEY } from '@/hooks/useActiveVilla';
 import {
   AlertTriangle,
+  BedDouble,
   ChevronDown,
   Boxes,
   Building2,
@@ -14,7 +15,6 @@ import {
   PanelLeft,
   Plus,
   PoundSterling,
-  Search,
   Settings,
   ShieldCheck,
   Shirt,
@@ -111,6 +111,8 @@ function buildMenuGroups(scope: AdminScope): SidebarGroupDef[] {
           icon: CalendarDays,
           badgeKey: 'bookings',
         },
+        { id: 'ops-guests', label: 'Guests', to: '/admin/operations/guests', icon: Users },
+        { id: 'ops-rooms', label: 'Rooms', to: '/admin/operations/rooms', icon: BedDouble },
         {
           id: 'ops-housekeeping',
           label: 'Housekeeping',
@@ -143,12 +145,14 @@ function buildQuickActions(scope: AdminScope): QuickActionDef[] {
     return [
       { label: 'New Booking', to: '/admin/super?tab=bookings&action=new-booking', icon: CalendarDays },
       { label: 'New User', to: '/admin/super?tab=users&action=new-user', icon: UserPlus },
+      { label: 'New Villa', to: '/admin/super?tab=properties&action=new-property', icon: Building2 },
       { label: 'View Properties', to: '/admin/super?tab=properties', icon: Building2 },
     ];
   }
   return [
-    { label: 'New Checklist Task', to: '/admin/operations?tab=my-villa&action=new-task', icon: ClipboardCheck },
+    { label: 'New Checklist Task', to: '/admin/operations/housekeeping?action=new-task', icon: ClipboardCheck },
     { label: 'New Laundry Record', to: '/admin/operations/laundry?action=new-record', icon: Shirt },
+    { label: 'New Maintenance Request', to: '/admin/operations/maintenance?action=new-request', icon: Wrench },
   ];
 }
 
@@ -195,7 +199,7 @@ export function AdminSidebar({
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const currentPath = `${pathname}${search}`;
-  const [query, setQuery] = useState('');
+  const query = '';
   const [quickOpen, setQuickOpen] = useState(false);
   const [favorites, setFavorites] = useState<string[]>(() => loadStringArray(FAVORITES_KEY));
   const [badges, setBadges] = useState<{ alerts: number; bookings: number }>({ alerts: 0, bookings: 0 });
@@ -422,23 +426,7 @@ export function AdminSidebar({
 
   return (
     <div className="flex h-full flex-col">
-      {!collapsed && (
-        <div className="px-3 pt-4">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5B4632]" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search navigation…"
-              aria-label="Search navigation"
-              className="w-full rounded-xl border border-[#EAE0D0] bg-white py-2 pr-3 pl-9 text-xs text-[#241B13]"
-            />
-          </div>
-        </div>
-      )}
-
-      <div className={`relative ${collapsed ? 'px-2 pt-4' : 'px-3 pt-3'}`}>
+      <div className={`relative ${collapsed ? 'px-2 pt-4' : 'px-3 pt-4'}`}>
         <button
           type="button"
           onClick={() => setQuickOpen((v) => !v)}

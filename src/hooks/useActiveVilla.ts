@@ -88,6 +88,20 @@ export function useActiveVilla(): {
     return serverVillas[0]?.id || villas[0]?.id || 'VILLA-01';
   }, [account, assignedVillaIds, searchParams, serverVillas, villas]);
 
+  // Heal a stale stored villa (previous user's session) back to the
+  // validated active villa so scoped API calls stop sending a villa the
+  // signed-in account is not assigned to.
+  useEffect(() => {
+    if (!account || assignedVillaIds.length === 0) return;
+    try {
+      if (localStorage.getItem(ACTIVE_VILLA_STORAGE_KEY) !== villaId) {
+        localStorage.setItem(ACTIVE_VILLA_STORAGE_KEY, villaId);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [account, assignedVillaIds, villaId]);
+
   const villa = useMemo(() => villas.find((v) => v.id === villaId), [villas, villaId]);
   const villaName =
     account?.assignedVillas?.find((v) => v.id === villaId)?.name ??

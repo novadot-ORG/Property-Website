@@ -20,6 +20,9 @@ export function SuperCmsPage() {
   const [draft, setDraft] = useState({ slug: '', title: '', status: 'draft', content: '{\n  "sections": []\n}' });
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<{ id: string; message: string } | null>(null);
 
   const loadPages = useCallback(async () => {
     const res = await adminApi.getSuperCms();
@@ -56,6 +59,22 @@ export function SuperCmsPage() {
       cancelled = true;
     };
   }, [loadPages, navigate]);
+
+  const handleDelete = async (page: SuperCmsPageType) => {
+    setDeletingId(page.id);
+    try {
+      await adminApi.deleteSuperCms(page.id);
+      setConfirmingDeleteId(null);
+      setDeleteError(null);
+      await loadPages();
+      setBanner(`CMS page deleted: /${page.slug}.`);
+      setError(null);
+    } catch (err) {
+      setDeleteError({ id: page.id, message: err instanceof Error ? err.message : 'Failed to delete CMS page.' });
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const startEdit = (page: SuperCmsPageType) => {
     let contentText = page.content_json;
@@ -249,13 +268,57 @@ export function SuperCmsPage() {
                         {formatDateTimeDdMmYyyy(page.updated_at)}
                       </td>
                       <td className="py-3">
-                        <button
-                          type="button"
-                          onClick={() => startEdit(page)}
-                          className="rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
-                        >
-                          Edit
-                        </button>
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          {confirmingDeleteId !== page.id && (
+                            <button
+                              type="button"
+                              onClick={() => startEdit(page)}
+                              className="rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                            >
+                              Edit
+                            </button>
+                          )}
+                          {confirmingDeleteId === page.id ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={deletingId === page.id}
+                                onClick={() => handleDelete(page)}
+                                className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white disabled:opacity-50"
+                              >
+                                {deletingId === page.id ? 'Deleting…' : 'Yes, Delete'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmingDeleteId(null);
+                                  setDeleteError(null);
+                                }}
+                                className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                              >
+                                Keep
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setConfirmingDeleteId(page.id);
+                              }}
+                              aria-label={`Delete CMS page ${page.slug}`}
+                              title="Delete page"
+                              className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                        {deleteError?.id === page.id && (
+                          <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                            {deleteError.message}
+                          </p>
+                        )}
                       </td>
                     </tr>
                   ))}

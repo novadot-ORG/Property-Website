@@ -4,7 +4,14 @@ import { ChevronRight, CircleUserRound, Menu, X } from 'lucide-react';
 import { ROUTES } from '@/constants/routes';
 import { cn } from '@/utils/cn';
 import { AurevaLogo } from '@/components/common/AurevaLogo';
-import { getGuestSession } from '@/services/api/auth.api';
+import { getGuestMembership, getGuestSession } from '@/services/api/auth.api';
+import type { MembershipTierId } from '@/constants/membership';
+
+function memberOfferRange(tierId: MembershipTierId): string {
+  if (tierId === 'Private Estate') return '5%–10% OFF';
+  if (tierId === 'Founding Member') return '5%–15% OFF';
+  return '5% OFF';
+}
 
 const navLinks = [
   { label: 'Home', to: ROUTES.home },
@@ -24,6 +31,7 @@ function initialsOf(name: string): string {
 export function PublicHeader() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [guestSession, setGuestSession] = useState(() => getGuestSession());
+  const [memberTierId, setMemberTierId] = useState<MembershipTierId | null>(null);
   const { pathname } = useLocation();
 
   useEffect(() => {
@@ -36,6 +44,27 @@ export function PublicHeader() {
     window.addEventListener('aureva-guest-session-changed', refreshSession);
     return () => window.removeEventListener('aureva-guest-session-changed', refreshSession);
   }, []);
+
+  // Members see their own tier offer in the promo bar instead of the generic
+  // 2% direct-booking offer (single-offer rule: member savings replace it).
+  const sessionToken = guestSession?.token ?? null;
+  useEffect(() => {
+    if (!sessionToken) {
+      setMemberTierId(null);
+      return;
+    }
+    let cancelled = false;
+    getGuestMembership(sessionToken)
+      .then((res) => {
+        if (!cancelled) setMemberTierId(res.membership?.status === 'Active' ? res.membership.tierId : null);
+      })
+      .catch(() => {
+        if (!cancelled) setMemberTierId(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionToken]);
 
   // Close the mobile menu as soon as the page scrolls (or the viewport grows to desktop),
   // so it can never float detached from the sticky header. No overflow lock: locking
@@ -55,8 +84,18 @@ export function PublicHeader() {
     <header className="sticky top-0 z-50 w-full border-b border-[#D5B77A]/35 bg-[#18271D] text-[#F5F0E7] shadow-[0_12px_32px_-18px_rgba(24,39,29,0.65)] transition-colors duration-300">
       <div className="border-b border-[#D5B77A]/25 bg-[#121E16] px-4 py-1.5 text-center text-[11px] font-medium tracking-[0.08em] text-[#EAD9AE] sm:text-xs">
         <span className="font-semibold uppercase tracking-wider text-[#FBE8AC]">Stay Offers:</span>{' '}
-        Direct booking savings <strong className="font-semibold text-[#FBE8AC]">2% OFF</strong> · Members save{' '}
-        <strong className="font-semibold text-[#FBE8AC]">5%–15%</strong>
+        {memberTierId ? (
+          <>
+            <strong className="font-semibold text-[#FBE8AC]">{memberTierId}</strong> member savings{' '}
+            <strong className="font-semibold text-[#FBE8AC]">{memberOfferRange(memberTierId)}</strong> applied to
+            your bookings
+          </>
+        ) : (
+          <>
+            Direct booking savings <strong className="font-semibold text-[#FBE8AC]">2% OFF</strong> · Members save{' '}
+            <strong className="font-semibold text-[#FBE8AC]">5%–15%</strong>
+          </>
+        )}
       </div>
       <div className="relative z-40 mx-auto flex h-20 max-w-7xl items-center justify-between bg-[#18271D] px-4 sm:px-6 lg:px-8">
         <Link to={ROUTES.home}>

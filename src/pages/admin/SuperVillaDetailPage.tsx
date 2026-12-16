@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, BedDouble, CalendarDays, ClipboardCheck, Coins, Users } from 'lucide-react';
-import { adminApi, getAdminToken, type SuperPropertyDetail } from '@/services/api/admin.api';
+import { adminApi, getAdminToken, type SuperPropertyDetail, type SuperUser } from '@/services/api/admin.api';
 import { formatCurrencyGbp } from '@/utils/format';
 import { formatDateDdMmYyyy, formatDateTimeDdMmYyyy } from '@/utils/date';
 import { PageHead } from '@/components/common/PageHead';
@@ -16,6 +16,12 @@ const BOOKING_STATUS_CLASSES: Record<string, string> = {
 };
 
 const PROPERTY_STATUSES = ['Available', 'Occupied', 'Maintenance', 'Blocked'] as const;
+
+const fieldLabelClass = 'text-[11px] font-medium uppercase tracking-wider text-[#5B4632]';
+const fieldInputClass =
+  'mt-1 w-full rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-3 py-2 text-sm normal-case tracking-normal text-[#241B13]';
+const fieldSelectClass =
+  'mt-1 w-full rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-3 py-2 text-sm text-[#241B13]';
 
 function nightsBetween(from: string, to: string): number {
   const n = Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86400000);
@@ -55,16 +61,52 @@ export function SuperVillaDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-  const [rateDraft, setRateDraft] = useState('');
-  const [statusDraft, setStatusDraft] = useState('Available');
   const [saving, setSaving] = useState(false);
+  const [managers, setManagers] = useState<SuperUser[]>([]);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [draft, setDraft] = useState({
+    name: '',
+    address: '',
+    region: '',
+    property_type: '',
+    bedrooms: '0',
+    max_guests: '0',
+    nightly_rate_gbp: '',
+    cleaning_fee_gbp: '',
+    minimum_nights: '2',
+    status: 'Available',
+    manager_id: '',
+    thumbnail: '',
+    description: '',
+    is_published: true,
+  });
 
   const loadDetail = useCallback(async () => {
     if (!id) return;
-    const res = await adminApi.getSuperProperty(id);
+    const [res, usersRes] = await Promise.all([
+      adminApi.getSuperProperty(id),
+      adminApi.getSuperUsers().catch(() => ({ users: [] as SuperUser[] })),
+    ]);
     setDetail(res);
-    setRateDraft(String(res.property.nightly_rate_gbp));
-    setStatusDraft(res.property.status);
+    setManagers(usersRes.users.filter((u) => u.is_active === 1));
+    const p = res.property;
+    setDraft({
+      name: p.name,
+      address: p.address,
+      region: p.region,
+      property_type: p.property_type,
+      bedrooms: String(p.bedrooms),
+      max_guests: String(p.max_guests),
+      nightly_rate_gbp: String(p.nightly_rate_gbp),
+      cleaning_fee_gbp: String(p.cleaning_fee_gbp ?? 340),
+      minimum_nights: String(p.minimum_nights ?? 2),
+      status: p.status,
+      manager_id: p.manager_id ?? '',
+      thumbnail: p.thumbnail ?? '',
+      description: p.description ?? '',
+      is_published: Boolean(p.is_published),
+    });
   }, [id]);
 
   useEffect(() => {
@@ -98,23 +140,71 @@ export function SuperVillaDetailPage() {
 
   const handleSaveProperty = async () => {
     if (!id) return;
-    const rate = Number(rateDraft);
+    if (!draft.name.trim() || !draft.address.trim() || !draft.region.trim()) {
+      setBanner(null);
+      setError('Name, address and region are required.');
+      return;
+    }
+    const rate = Number(draft.nightly_rate_gbp);
     if (!Number.isFinite(rate) || rate < 0) {
       setBanner(null);
       setError('Enter a valid nightly rate (£).');
       return;
     }
+    const bedrooms = Number(draft.bedrooms);
+    const maxGuests = Number(draft.max_guests);
+    const cleaningFee = Number(draft.cleaning_fee_gbp);
+    const minimumNights = Number(draft.minimum_nights);
+    if (!Number.isInteger(bedrooms) || bedrooms < 0 || !Number.isInteger(maxGuests) || maxGuests < 1) {
+      setBanner(null);
+      setError('Enter a valid bedrooms / max guests count.');
+      return;
+    }
+    if (!Number.isFinite(cleaningFee) || cleaningFee < 0 || !Number.isInteger(minimumNights) || minimumNights < 1) {
+      setBanner(null);
+      setError('Enter a valid cleaning fee (£) and minimum nights (1 or more).');
+      return;
+    }
     setSaving(true);
     try {
-      await adminApi.updateSuperProperty(id, { nightly_rate_gbp: rate, status: statusDraft });
+      await adminApi.updateSuperProperty(id, {
+        name: draft.name.trim(),
+        address: draft.address.trim(),
+        region: draft.region.trim(),
+        property_type: draft.property_type.trim() || 'Country Estate',
+        bedrooms,
+        max_guests: maxGuests,
+        nightly_rate_gbp: rate,
+        cleaning_fee_gbp: cleaningFee,
+        minimum_nights: minimumNights,
+        status: draft.status,
+        manager_id: draft.manager_id || null,
+        thumbnail: draft.thumbnail.trim() || null,
+        description: draft.description.trim() || null,
+        is_published: draft.is_published,
+      });
       await loadDetail();
       setError(null);
-      setBanner(`Villa updated: ${detail?.property.name ?? id} nightly rate ${formatCurrencyGbp(rate)}, status ${statusDraft}.`);
+      setBanner(`Villa updated: ${draft.name.trim()} — ${formatCurrencyGbp(rate)}/night, status ${draft.status}.`);
     } catch (err) {
       setBanner(null);
       setError(err instanceof Error ? err.message : 'Failed to update villa.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteProperty = async () => {
+    if (!id) return;
+    setDeleting(true);
+    try {
+      await adminApi.deleteSuperProperty(id);
+      navigate('/admin/super?tab=properties', { replace: true });
+    } catch (err) {
+      setBanner(null);
+      setError(err instanceof Error ? err.message : 'Failed to delete villa.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -209,41 +299,121 @@ export function SuperVillaDetailPage() {
             </div>
           </div>
 
-          {/* Rate / status maintenance */}
-          <div className="mt-5 flex flex-wrap items-end gap-3 border-t border-[#EAE0D0] pt-4">
-            <label className="text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">
-              Nightly Rate (£)
-              <input
-                type="number"
-                min={0}
-                step="any"
-                value={rateDraft}
-                onChange={(e) => setRateDraft(e.target.value)}
-                className="mt-1 w-40 rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-3 py-2 text-sm normal-case tracking-normal text-[#241B13]"
-              />
-            </label>
-            <label className="text-[11px] font-medium uppercase tracking-wider text-[#5B4632]">
-              Status
-              <select
-                value={statusDraft}
-                onChange={(e) => setStatusDraft(e.target.value)}
-                className="mt-1 rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] px-3 py-2 text-sm text-[#241B13]"
+          {/* Full villa maintenance */}
+          <div className="mt-5 border-t border-[#EAE0D0] pt-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className={fieldLabelClass}>
+                Name
+                <input type="text" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Address
+                <input type="text" value={draft.address} onChange={(e) => setDraft((d) => ({ ...d, address: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Region
+                <input type="text" value={draft.region} onChange={(e) => setDraft((d) => ({ ...d, region: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Property Type
+                <input type="text" value={draft.property_type} onChange={(e) => setDraft((d) => ({ ...d, property_type: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Bedrooms
+                <input type="number" min={0} value={draft.bedrooms} onChange={(e) => setDraft((d) => ({ ...d, bedrooms: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Max Guests
+                <input type="number" min={1} value={draft.max_guests} onChange={(e) => setDraft((d) => ({ ...d, max_guests: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Nightly Rate (£)
+                <input type="number" min={0} step="any" value={draft.nightly_rate_gbp} onChange={(e) => setDraft((d) => ({ ...d, nightly_rate_gbp: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Cleaning Fee (£)
+                <input type="number" min={0} step="any" value={draft.cleaning_fee_gbp} onChange={(e) => setDraft((d) => ({ ...d, cleaning_fee_gbp: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Minimum Nights
+                <input type="number" min={1} value={draft.minimum_nights} onChange={(e) => setDraft((d) => ({ ...d, minimum_nights: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Status
+                <select value={draft.status} onChange={(e) => setDraft((d) => ({ ...d, status: e.target.value }))} className={fieldSelectClass}>
+                  {PROPERTY_STATUSES.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Manager
+                <select value={draft.manager_id} onChange={(e) => setDraft((d) => ({ ...d, manager_id: e.target.value }))} className={fieldSelectClass}>
+                  <option value="">Unassigned</option>
+                  {managers.map((m) => (
+                    <option key={m.id} value={m.id}>{m.full_name} ({m.email})</option>
+                  ))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Thumbnail URL
+                <input type="text" value={draft.thumbnail} onChange={(e) => setDraft((d) => ({ ...d, thumbnail: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass + ' sm:col-span-2 lg:col-span-3'}>
+                Description
+                <input type="text" value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium text-[#5B4632]">
+                <input
+                  type="checkbox"
+                  checked={draft.is_published}
+                  onChange={(e) => setDraft((d) => ({ ...d, is_published: e.target.checked }))}
+                  className="h-4 w-4 accent-[#5B4632]"
+                />
+                Published on website
+              </label>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSaveProperty}
+                disabled={saving}
+                className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] disabled:opacity-50"
               >
-                {PROPERTY_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="button"
-              onClick={handleSaveProperty}
-              disabled={saving}
-              className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] disabled:opacity-50"
-            >
-              {saving ? 'Saving…' : 'Save Villa'}
-            </button>
+                {saving ? 'Saving…' : 'Save Villa'}
+              </button>
+              {confirmingDelete ? (
+                <>
+                  <span className="text-xs font-medium text-red-700">Delete this villa permanently?</span>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={handleDeleteProperty}
+                    className="rounded-lg bg-red-700 px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-white disabled:opacity-50"
+                  >
+                    {deleting ? 'Deleting…' : 'Yes, Delete Villa'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDelete(false)}
+                    className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                  >
+                    Keep Villa
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(true)}
+                  className="rounded-lg border border-red-200 bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                >
+                  Delete Villa
+                </button>
+              )}
+            </div>
+            <p className="mt-2 text-[11px] text-[#5B4632]">
+              Deleting a villa permanently removes it and its rooms, bookings and operational records. Audit history is preserved (detached).
+            </p>
           </div>
         </section>
 
@@ -522,7 +692,7 @@ export function SuperVillaDetailPage() {
         </SectionCard>
 
         <p className="text-xs text-[#5B4632]">
-          Manage nightly rates and villa status here; bookings can be created and edited from the{' '}
+          Manage this villa&apos;s details, rate and status here; bookings can be created and edited from the{' '}
           <Link to="/admin/super" className="font-medium text-[#171916] underline">
             Super Admin Bookings tab
           </Link>

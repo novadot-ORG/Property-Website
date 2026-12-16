@@ -1,13 +1,29 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Search } from 'lucide-react';
-import { adminApi, getAdminToken } from '@/services/api/admin.api';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Plus, Search } from 'lucide-react';
+import {
+  adminApi,
+  getAdminToken,
+  hasAdminPermission,
+  type AdminUser,
+  type SuperUser,
+} from '@/services/api/admin.api';
 import { PageHead } from '@/components/common/PageHead';
+import { DateInput } from '@/components/ui/DateInput';
 import { useActiveVilla } from '@/hooks/useActiveVilla';
 import { formatDateTimeDdMmYyyy } from '@/utils/date';
 import { Badge } from '@/components/ui/Badge';
 
 type OpsHousekeepingTask = Awaited<ReturnType<typeof adminApi.getOpsHousekeeping>>['tasks'][number];
+type OpsPropertiesData = Awaited<ReturnType<typeof adminApi.getOpsProperties>>;
+type OpsRoom = OpsPropertiesData['rooms'][number];
+type OpsProperty = OpsPropertiesData['properties'][number];
+
+const fieldLabelClass = 'text-[11px] font-medium uppercase tracking-wider text-[#5B4632]';
+const fieldInputClass =
+  'mt-1 w-full rounded-xl border border-[#EAE0D0] bg-white px-3 py-2 text-sm normal-case tracking-normal text-[#241B13]';
+const fieldSelectClass =
+  'mt-1 w-full rounded-xl border border-[#EAE0D0] bg-white px-3 py-2 text-sm text-[#241B13]';
 
 const HOUSEKEEPING_STATUSES = [
   'Pending',
@@ -36,6 +52,7 @@ const INSPECTION_TASK_TYPES = ['Arrival Preparation', 'Final Inspection'];
 export function OpsHousekeepingPage() {
   const navigate = useNavigate();
   const { villaName } = useActiveVilla();
+  const [searchParams] = useSearchParams();
   const [tasks, setTasks] = useState<OpsHousekeepingTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -48,10 +65,33 @@ export function OpsHousekeepingPage() {
     Record<string, { parts: Record<string, string>; notes: string }>
   >({});
   const [savingInspectionId, setSavingInspectionId] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
+  const [properties, setProperties] = useState<OpsProperty[]>([]);
+  const [rooms, setRooms] = useState<OpsRoom[]>([]);
+  const [staff, setStaff] = useState<SuperUser[]>([]);
+  const [showAddTask, setShowAddTask] = useState(false);
+  const [taskDraft, setTaskDraft] = useState({ property_id: '', room_id: '', task_type: 'Checkout Turnover', assigned_to: '', due_date: '' });
+  const [addTaskError, setAddTaskError] = useState<string | null>(null);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [taskEditDraft, setTaskEditDraft] = useState({ task_type: '', room_id: '', assigned_to: '', due_date: '' });
+  const [taskEditError, setTaskEditError] = useState<string | null>(null);
+  const [confirmingDeleteTaskId, setConfirmingDeleteTaskId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<{ id: string; message: string } | null>(null);
+
+  const canCreateTasks = hasAdminPermission(currentUser, 'housekeeping', 'create');
+  const canEditTasks = hasAdminPermission(currentUser, 'housekeeping', 'edit');
+  const canDeleteTasks = hasAdminPermission(currentUser, 'housekeeping', 'delete');
 
   const loadTasks = useCallback(async () => {
-    const res = await adminApi.getOpsHousekeeping();
-    setTasks(res.tasks);
+    const [tasksRes, propsRes, staffRes] = await Promise.all([
+      adminApi.getOpsHousekeeping(),
+      adminApi.getOpsProperties(),
+      adminApi.getOpsStaff(),
+    ]);
+    setTasks(tasksRes.tasks);
+    setProperties(propsRes.properties);
+    setRooms(propsRes.rooms);
+    setStaff(staffRes.staff);
   }, []);
 
   useEffect(() => {
@@ -68,6 +108,7 @@ export function OpsHousekeepingPage() {
           navigate('/admin/operations', { replace: true });
           return;
         }
+        if (!cancelled) setCurrentUser(res.user);
         try {
           await loadTasks();
         } catch (err) {
@@ -84,6 +125,102 @@ export function OpsHousekeepingPage() {
       cancelled = true;
     };
   }, [loadTasks, navigate]);
+
+  useEffect(() => {
+    if (searchParams.get('action') === 'new-task') setShowAddTask(true);
+  }, [searchParams]);
+
+  const dueDateOnly = (value: string | null | undefined) => (value ? value.slice(0, 10) : '');
+
+  const roomsForDraftProperty = rooms.filter((room) => room.property_id === taskDraft.property_id);
+
+  const handleCreateTask = async () => {
+    if (!taskDraft.property_id) {
+      setAddTaskError('Select a property.');
+      return;
+    }
+    if (!taskDraft.room_id) {
+      setAddTaskError('Select a room.');
+      return;
+    }
+    if (!taskDraft.task_type.trim()) {
+      setAddTaskError('Task type is required.');
+      return;
+    }
+    try {
+      await adminApi.createOpsHousekeeping({
+        property_id: taskDraft.property_id,
+        room_id: taskDraft.room_id,
+        task_type: taskDraft.task_type.trim(),
+        assigned_to: taskDraft.assigned_to || null,
+        due_date: taskDraft.due_date || null,
+      });
+      setTaskDraft({ property_id: '', room_id: '', task_type: 'Checkout Turnover', assigned_to: '', due_date: '' });
+      setAddTaskError(null);
+      setShowAddTask(false);
+      await loadTasks();
+      setBanner(`Housekeeping task created: ${taskDraft.task_type.trim()}.`);
+      setError(null);
+    } catch (err) {
+      setAddTaskError(err instanceof Error ? err.message : 'Failed to create housekeeping task.');
+    }
+  };
+
+  const startEditTask = (task: OpsHousekeepingTask) => {
+    setEditingTaskId(task.id);
+    setConfirmingDeleteTaskId(null);
+    setTaskEditError(null);
+    setTaskEditDraft({
+      task_type: task.task_type,
+      room_id: task.room_id,
+      assigned_to: task.assigned_to ?? '',
+      due_date: dueDateOnly(task.due_date),
+    });
+  };
+
+  const handleSaveTaskEdit = async () => {
+    if (!editingTaskId) return;
+    if (!taskEditDraft.task_type.trim()) {
+      setTaskEditError('Task type is required.');
+      return;
+    }
+    if (!taskEditDraft.room_id) {
+      setTaskEditError('Select a room.');
+      return;
+    }
+    try {
+      await adminApi.updateHousekeeping(editingTaskId, {
+        task_type: taskEditDraft.task_type.trim(),
+        room_id: taskEditDraft.room_id,
+        assigned_to: taskEditDraft.assigned_to || null,
+        due_date: taskEditDraft.due_date || null,
+      });
+      setBanner(`Housekeeping task updated: ${taskEditDraft.task_type.trim()}.`);
+      setError(null);
+      setEditingTaskId(null);
+      setTaskEditError(null);
+      await loadTasks();
+    } catch (err) {
+      setTaskEditError(err instanceof Error ? err.message : 'Failed to update housekeeping task.');
+    }
+  };
+
+  const handleDeleteTask = async (task: OpsHousekeepingTask) => {
+    setActingTaskId(task.id);
+    try {
+      await adminApi.deleteOpsHousekeeping(task.id);
+      setConfirmingDeleteTaskId(null);
+      setDeleteError(null);
+      if (editingTaskId === task.id) setEditingTaskId(null);
+      setBanner(`Housekeeping task deleted: ${task.task_type} (${task.id}).`);
+      setError(null);
+      await loadTasks();
+    } catch (err) {
+      setDeleteError({ id: task.id, message: err instanceof Error ? err.message : 'Failed to delete housekeeping task.' });
+    } finally {
+      setActingTaskId(null);
+    }
+  };
 
   const filteredTasks = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -196,6 +333,111 @@ export function OpsHousekeepingPage() {
           </div>
         )}
 
+        {canCreateTasks && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddTask((v) => !v);
+                setAddTaskError(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
+            >
+              <Plus className="h-3.5 w-3.5" /> New Task
+            </button>
+          </div>
+        )}
+
+        {showAddTask && canCreateTasks && (
+          <div className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <label className={fieldLabelClass}>
+                Property
+                <select value={taskDraft.property_id} onChange={(e) => setTaskDraft((d) => ({ ...d, property_id: e.target.value, room_id: '' }))} className={fieldSelectClass}>
+                  <option value="">Select property</option>
+                  {properties.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Room
+                <select value={taskDraft.room_id} onChange={(e) => setTaskDraft((d) => ({ ...d, room_id: e.target.value }))} disabled={!taskDraft.property_id} className={fieldSelectClass + ' disabled:opacity-60'}>
+                  <option value="">Select room</option>
+                  {roomsForDraftProperty.map((room) => (
+                    <option key={room.id} value={room.id}>{room.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Task Type
+                <input type="text" autoFocus value={taskDraft.task_type} onChange={(e) => setTaskDraft((d) => ({ ...d, task_type: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Assigned To
+                <select value={taskDraft.assigned_to} onChange={(e) => setTaskDraft((d) => ({ ...d, assigned_to: e.target.value }))} className={fieldSelectClass}>
+                  <option value="">Unassigned</option>
+                  {staff.filter((s) => s.is_active === 1).map((s) => (
+                    <option key={s.id} value={s.id}>{s.full_name} ({s.department || 'Staff'})</option>
+                  ))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Due Date
+                <DateInput id="hk-due-date" value={taskDraft.due_date} onChange={(iso) => setTaskDraft((d) => ({ ...d, due_date: iso }))} className={fieldInputClass} />
+              </label>
+            </div>
+            {addTaskError && (
+              <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">{addTaskError}</p>
+            )}
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={handleCreateTask} className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]">Create Task</button>
+              <button type="button" onClick={() => { setShowAddTask(false); setAddTaskError(null); }} className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">Cancel</button>
+            </div>
+          </div>
+        )}
+
+        {editingTaskId && (
+          <div className="rounded-xl border border-[#C8792C]/50 bg-[#FAF6EE] p-4">
+            <p className="text-xs font-medium uppercase tracking-wider text-[#9A5A17]">Editing Task {editingTaskId}</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className={fieldLabelClass}>
+                Task Type
+                <input type="text" value={taskEditDraft.task_type} onChange={(e) => setTaskEditDraft((d) => ({ ...d, task_type: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Room
+                <select value={taskEditDraft.room_id} onChange={(e) => setTaskEditDraft((d) => ({ ...d, room_id: e.target.value }))} className={fieldSelectClass}>
+                  <option value="">Select room</option>
+                  {rooms.filter((r) => r.property_id === tasks.find((t) => t.id === editingTaskId)?.property_id).map((room) => (
+                    <option key={room.id} value={room.id}>{room.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Assigned To
+                <select value={taskEditDraft.assigned_to} onChange={(e) => setTaskEditDraft((d) => ({ ...d, assigned_to: e.target.value }))} className={fieldSelectClass}>
+                  <option value="">Unassigned</option>
+                  {staff.filter((s) => s.is_active === 1).map((s) => (
+                    <option key={s.id} value={s.id}>{s.full_name} ({s.department || 'Staff'})</option>
+                  ))}
+                </select>
+              </label>
+              <label className={fieldLabelClass}>
+                Due Date
+                <DateInput id="hk-edit-due-date" value={taskEditDraft.due_date} onChange={(iso) => setTaskEditDraft((d) => ({ ...d, due_date: iso }))} className={fieldInputClass} />
+              </label>
+            </div>
+            {taskEditError && (
+              <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">{taskEditError}</p>
+            )}
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={handleSaveTaskEdit} className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]">Save Task</button>
+              <button type="button" onClick={() => { setEditingTaskId(null); setTaskEditError(null); }} className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]">Cancel</button>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-full sm:w-72">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5B4632]" />
@@ -263,7 +505,7 @@ export function OpsHousekeepingPage() {
                         <input
                           type="checkbox"
                           checked={task.checklist_completed === 1}
-                          disabled={actingTaskId === task.id}
+                          disabled={actingTaskId === task.id || !canEditTasks}
                           onChange={(e) => handlePatch(task, { checklist_completed: e.target.checked })}
                           aria-label={`Checklist completed for ${task.task_type} at ${task.property_name}`}
                           className="h-4 w-4 accent-[#5B4632]"
@@ -273,7 +515,7 @@ export function OpsHousekeepingPage() {
                         <div className="flex items-center gap-2">
                           <select
                             value={task.status}
-                            disabled={actingTaskId === task.id}
+                            disabled={actingTaskId === task.id || !canEditTasks}
                             onChange={(e) =>
                               handlePatch(task, {
                                 status: e.target.value,
@@ -316,6 +558,61 @@ export function OpsHousekeepingPage() {
                               {inspectionOpenId === task.id ? 'Close Inspection' : 'Inspect & Note'}
                             </button>
                           </div>
+                        )}
+                        {(canEditTasks || canDeleteTasks) && (
+                          <div className="mt-2 flex items-center gap-1.5 whitespace-nowrap">
+                            {canEditTasks && confirmingDeleteTaskId !== task.id && (
+                              <button
+                                type="button"
+                                onClick={() => startEditTask(task)}
+                                className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                              >
+                                Edit
+                              </button>
+                            )}
+                            {canDeleteTasks &&
+                              (confirmingDeleteTaskId === task.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={actingTaskId === task.id}
+                                    onClick={() => handleDeleteTask(task)}
+                                    className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white disabled:opacity-50"
+                                  >
+                                    Yes, Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                        setConfirmingDeleteTaskId(null);
+                                        setDeleteError(null);
+                                      }}
+                                    className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                                  >
+                                    Keep
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteError(null);
+                                    setConfirmingDeleteTaskId(task.id);
+                                    setEditingTaskId((cur) => (cur === task.id ? null : cur));
+                                  }}
+                                  aria-label={`Delete housekeeping task ${task.id}`}
+                                  title="Delete task"
+                                  className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                                >
+                                  Delete
+                                </button>
+                              ))}
+                          </div>
+                        )}
+                        {deleteError?.id === task.id && (
+                          <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                            {deleteError.message}
+                          </p>
                         )}
                       </td>
                         </tr>

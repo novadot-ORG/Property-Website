@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw, Search } from 'lucide-react';
-import { adminApi, getAdminToken } from '@/services/api/admin.api';
+import { adminApi, getAdminToken, hasAdminPermission, type AdminUser } from '@/services/api/admin.api';
 import { PageHead } from '@/components/common/PageHead';
 import { useActiveVilla } from '@/hooks/useActiveVilla';
 import { formatDateDdMmYyyy } from '@/utils/date';
@@ -50,6 +50,16 @@ export function OpsRoomsPage() {
   });
   const [addError, setAddError] = useState<string | null>(null);
   const [actingRoomId, setActingRoomId] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(null);
+  const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
+  const [roomDraft, setRoomDraft] = useState({ name: '', room_type: '', max_occupancy: '2' });
+  const [roomEditError, setRoomEditError] = useState<string | null>(null);
+  const [confirmingDeleteRoomId, setConfirmingDeleteRoomId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<{ id: string; message: string } | null>(null);
+
+  const canCreateRooms = hasAdminPermission(currentUser, 'rooms', 'create');
+  const canEditRooms = hasAdminPermission(currentUser, 'rooms', 'edit');
+  const canDeleteRooms = hasAdminPermission(currentUser, 'rooms', 'delete');
 
   const loadRooms = useCallback(async () => {
     const res = await adminApi.getOpsProperties();
@@ -72,6 +82,7 @@ export function OpsRoomsPage() {
           navigate('/admin/operations', { replace: true });
           return;
         }
+        if (!cancelled) setCurrentUser(res.user);
         try {
           await loadRooms();
         } catch (err) {
@@ -123,6 +134,57 @@ export function OpsRoomsPage() {
     } catch (err) {
       setBanner(null);
       setError(err instanceof Error ? err.message : 'Failed to update room status.');
+    } finally {
+      setActingRoomId(null);
+    }
+  };
+
+  const startEditRoom = (room: OpsRoom) => {
+    setEditingRoomId(room.id);
+    setConfirmingDeleteRoomId(null);
+    setRoomEditError(null);
+    setRoomDraft({ name: room.name, room_type: room.room_type, max_occupancy: String(room.max_occupancy) });
+  };
+
+  const handleSaveRoom = async () => {
+    if (!editingRoomId) return;
+    if (!roomDraft.name.trim() || !roomDraft.room_type.trim()) {
+      setRoomEditError('Room name and room type are required.');
+      return;
+    }
+    const occupancy = Number(roomDraft.max_occupancy);
+    if (!Number.isInteger(occupancy) || occupancy < 1) {
+      setRoomEditError('Max occupancy must be 1 or more.');
+      return;
+    }
+    try {
+      await adminApi.updateOpsRoom(editingRoomId, {
+        name: roomDraft.name.trim(),
+        room_type: roomDraft.room_type.trim(),
+        max_occupancy: occupancy,
+      });
+      setBanner(`Room updated: ${roomDraft.name.trim()}.`);
+      setError(null);
+      setEditingRoomId(null);
+      setRoomEditError(null);
+      await loadRooms();
+    } catch (err) {
+      setRoomEditError(err instanceof Error ? err.message : 'Failed to update room.');
+    }
+  };
+
+  const handleDeleteRoom = async (room: OpsRoom) => {
+    setActingRoomId(room.id);
+    try {
+      await adminApi.deleteOpsRoom(room.id);
+      setConfirmingDeleteRoomId(null);
+      setDeleteError(null);
+      if (editingRoomId === room.id) setEditingRoomId(null);
+      setBanner(`Room deleted: ${room.name}.`);
+      setError(null);
+      await loadRooms();
+    } catch (err) {
+      setDeleteError({ id: room.id, message: err instanceof Error ? err.message : 'Failed to delete room.' });
     } finally {
       setActingRoomId(null);
     }
@@ -183,16 +245,18 @@ export function OpsRoomsPage() {
             >
               <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowAddRoom((v) => !v);
-                setAddError(null);
-              }}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add Room
-            </button>
+            {canCreateRooms && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddRoom((v) => !v);
+                  setAddError(null);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#241B13] px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0] hover:bg-[#5B4632]"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Room
+              </button>
+            )}
           </div>
         </div>
 
@@ -207,7 +271,47 @@ export function OpsRoomsPage() {
           </div>
         )}
 
-        {showAddRoom && (
+        {editingRoomId && (
+          <div className="rounded-xl border border-[#C8792C]/50 bg-[#FAF6EE] p-4">
+            <p className="text-xs font-medium uppercase tracking-wider text-[#9A5A17]">Editing Room {editingRoomId}</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <label className={fieldLabelClass}>
+                Room Name
+                <input type="text" value={roomDraft.name} onChange={(e) => setRoomDraft((d) => ({ ...d, name: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Room Type
+                <input type="text" value={roomDraft.room_type} onChange={(e) => setRoomDraft((d) => ({ ...d, room_type: e.target.value }))} className={fieldInputClass} />
+              </label>
+              <label className={fieldLabelClass}>
+                Max Occupancy
+                <input type="number" min={1} value={roomDraft.max_occupancy} onChange={(e) => setRoomDraft((d) => ({ ...d, max_occupancy: e.target.value }))} className={fieldInputClass} />
+              </label>
+            </div>
+            {roomEditError && (
+              <p role="alert" className="mt-2 text-[11px] font-medium text-red-700">
+                {roomEditError}
+              </p>
+            )}
+            <div className="mt-3 flex gap-2">
+              <button type="button" onClick={handleSaveRoom} className="rounded-lg bg-[#241B13] px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]">
+                Save Room
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingRoomId(null);
+                  setRoomEditError(null);
+                }}
+                className="rounded-lg border border-[#EAE0D0] bg-white px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showAddRoom && canCreateRooms && (
           <div className="rounded-xl border border-[#EAE0D0] bg-[#FAF6EE] p-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <label className={fieldLabelClass}>
@@ -347,7 +451,8 @@ export function OpsRoomsPage() {
                       <th className="py-3 pr-4">Inventory</th>
                       <th className="py-3 pr-4">Maintenance</th>
                       <th className="py-3 pr-4">Next Arrival</th>
-                      <th className="py-3">Last Inspection</th>
+                      <th className="py-3 pr-4">Last Inspection</th>
+                      <th className="py-3">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#EAE0D0]/60">
@@ -360,7 +465,7 @@ export function OpsRoomsPage() {
                         <td className="py-3 pr-4">
                           <select
                             value={room.cleaning_status}
-                            disabled={actingRoomId === room.id}
+                            disabled={actingRoomId === room.id || !canEditRooms}
                             onChange={(e) => handleRoomStatus(room, 'cleaning_status', e.target.value)}
                             aria-label={`Cleaning status for ${room.name}`}
                             className={selectClass}
@@ -375,7 +480,7 @@ export function OpsRoomsPage() {
                         <td className="py-3 pr-4">
                           <select
                             value={room.inventory_status}
-                            disabled={actingRoomId === room.id}
+                            disabled={actingRoomId === room.id || !canEditRooms}
                             onChange={(e) => handleRoomStatus(room, 'inventory_status', e.target.value)}
                             aria-label={`Inventory status for ${room.name}`}
                             className={selectClass}
@@ -390,7 +495,7 @@ export function OpsRoomsPage() {
                         <td className="py-3 pr-4">
                           <select
                             value={room.maintenance_status}
-                            disabled={actingRoomId === room.id}
+                            disabled={actingRoomId === room.id || !canEditRooms}
                             onChange={(e) => handleRoomStatus(room, 'maintenance_status', e.target.value)}
                             aria-label={`Maintenance status for ${room.name}`}
                             className={selectClass}
@@ -403,7 +508,62 @@ export function OpsRoomsPage() {
                           </select>
                         </td>
                         <td className="py-3 pr-4 text-[#5B4632]">{formatDateDdMmYyyy(room.next_guest_arrival)}</td>
-                        <td className="py-3 text-[#5B4632]">{formatDateDdMmYyyy(room.last_inspection)}</td>
+                        <td className="py-3 pr-4 text-[#5B4632]">{formatDateDdMmYyyy(room.last_inspection)}</td>
+                        <td className="py-3">
+                          <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            {canEditRooms && confirmingDeleteRoomId !== room.id && (
+                              <button
+                                type="button"
+                                onClick={() => startEditRoom(room)}
+                                className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                              >
+                                Edit
+                              </button>
+                            )}
+                            {canDeleteRooms &&
+                              (confirmingDeleteRoomId === room.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={actingRoomId === room.id}
+                                    onClick={() => handleDeleteRoom(room)}
+                                    className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white disabled:opacity-50"
+                                  >
+                                    Yes, Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                        setConfirmingDeleteRoomId(null);
+                                        setDeleteError(null);
+                                      }}
+                                    className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                                  >
+                                    Keep
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDeleteError(null);
+                                    setConfirmingDeleteRoomId(room.id);
+                                    setEditingRoomId((cur) => (cur === room.id ? null : cur));
+                                  }}
+                                  aria-label={`Delete room ${room.name}`}
+                                  title="Delete room"
+                                  className="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                                >
+                                  Delete
+                                </button>
+                              ))}
+                          </div>
+                        {deleteError?.id === room.id && (
+                          <p role="alert" className="mt-1 max-w-[240px] text-[10px] font-medium text-red-700">
+                            {deleteError.message}
+                          </p>
+                        )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

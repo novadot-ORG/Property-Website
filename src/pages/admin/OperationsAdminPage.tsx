@@ -9,7 +9,7 @@ import {
   Trash2,
   Square,
 } from 'lucide-react';
-import { adminApi, getAdminToken, setAdminToken, type AdminUser } from '@/services/api/admin.api';
+import { adminApi, getAdminToken, hasAdminPermission, setAdminToken, type AdminUser } from '@/services/api/admin.api';
 import {
   loadCaretakerProfiles,
   saveCaretakerProfiles,
@@ -119,6 +119,11 @@ export function OperationsAdminPage() {
   const [confirmingDeleteStockId, setConfirmingDeleteStockId] = useState<string | null>(null);
   const [alerts, setAlerts] = useState<Awaited<ReturnType<typeof adminApi.getOpsAlerts>>['alerts']>([]);
   const [actionBanner, setActionBanner] = useState<string | null>(null);
+  const [confirmingDeleteAlertId, setConfirmingDeleteAlertId] = useState<string | null>(null);
+  const [alertDeleteError, setAlertDeleteError] = useState<{ id: string; message: string } | null>(null);
+
+  const canEditAlerts = hasAdminPermission(user, 'alerts', 'edit');
+  const canDeleteAlerts = hasAdminPermission(user, 'alerts', 'delete');
 
   const loadAll = useCallback(async () => {
     const al = await adminApi.getOpsAlerts();
@@ -1050,7 +1055,7 @@ export function OperationsAdminPage() {
                                       <button
                                         type="button"
                                         onClick={() => handleDeleteStockItem(activeVilla.id, s)}
-                                        className="rounded-lg bg-red-700 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white hover:bg-red-800"
+                                        className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white hover:bg-red-800"
                                       >
                                         Yes, Delete
                                       </button>
@@ -1217,28 +1222,84 @@ export function OperationsAdminPage() {
                   </div>
                   <p className="mt-1.5 font-medium text-[#241B13]">{a.description}</p>
                 </div>
-                <select
-                  value={a.status}
-                  onChange={async (e) => {
-                    const nextStatus = e.target.value;
-                    await adminApi.updateAlertStatus(a.id, nextStatus);
-                    setActionBanner(`Alert status updated to ${nextStatus === 'Open' ? 'Action Required' : nextStatus}.`);
-                    await loadAll();
-                  }}
-                  aria-label={`Status for alert ${a.description}`}
-                  className={`rounded-xl border px-3 py-2 text-xs font-medium uppercase tracking-wider focus:outline-none ${
-                    a.status === 'Resolved'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                      : a.status === 'Acknowledged' || a.status === 'In Progress'
-                        ? 'border-amber-200 bg-amber-50 text-amber-900'
-                        : 'border-red-200 bg-red-50 text-red-900'
-                  }`}
-                >
-                  <option value="Open">Action Required</option>
-                  <option value="Acknowledged">Acknowledged</option>
-                  <option value="In Progress">In Progress</option>
-                  <option value="Resolved">Resolved</option>
-                </select>
+                <div className="flex items-center gap-2 whitespace-nowrap">
+                  <select
+                    value={a.status}
+                    disabled={!canEditAlerts}
+                    onChange={async (e) => {
+                      const nextStatus = e.target.value;
+                      await adminApi.updateAlertStatus(a.id, nextStatus);
+                      setActionBanner(`Alert status updated to ${nextStatus === 'Open' ? 'Action Required' : nextStatus}.`);
+                      await loadAll();
+                    }}
+                    aria-label={`Status for alert ${a.description}`}
+                    className={`rounded-xl border px-3 py-2 text-xs font-medium uppercase tracking-wider focus:outline-none disabled:opacity-60 ${
+                      a.status === 'Resolved'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : a.status === 'Acknowledged' || a.status === 'In Progress'
+                          ? 'border-amber-200 bg-amber-50 text-amber-900'
+                          : 'border-red-200 bg-red-50 text-red-900'
+                    }`}
+                  >
+                    <option value="Open">Action Required</option>
+                    <option value="Acknowledged">Acknowledged</option>
+                    <option value="In Progress">In Progress</option>
+                    <option value="Resolved">Resolved</option>
+                  </select>
+                  {canDeleteAlerts &&
+                    (confirmingDeleteAlertId === a.id ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await adminApi.deleteAlert(a.id);
+                              setConfirmingDeleteAlertId(null);
+                              setAlertDeleteError(null);
+                              setActionBanner('Alert deleted.');
+                              await loadAll();
+                            } catch (err) {
+                              setAlertDeleteError({
+                                id: a.id,
+                                message: err instanceof Error ? err.message : 'Failed to delete alert.',
+                              });
+                            }
+                          }}
+                          className="rounded-lg bg-red-700 whitespace-nowrap px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-white"
+                        >
+                          Yes, Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmingDeleteAlertId(null);
+                            setAlertDeleteError(null);
+                          }}
+                          className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
+                        >
+                          Keep
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlertDeleteError(null);
+                          setConfirmingDeleteAlertId(a.id);
+                        }}
+                        aria-label={`Delete alert ${a.description}`}
+                        title="Delete alert"
+                        className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:border-red-700"
+                      >
+                        Delete
+                      </button>
+                    ))}
+                </div>
+                {alertDeleteError?.id === a.id && (
+                  <p role="alert" className="w-full text-[10px] font-medium text-red-700">
+                    {alertDeleteError.message}
+                  </p>
+                )}
               </div>
                 ))
               )}

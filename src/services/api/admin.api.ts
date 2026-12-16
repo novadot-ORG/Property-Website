@@ -11,10 +11,49 @@ export function getAdminToken(): string | null {
   return localStorage.getItem(activeTokenKey());
 }
 
+const ACTIVE_VILLA_KEY = 'aureva_active_villa_id';
+const ASSIGNED_VILLA_IDS_KEY = 'aureva_assigned_villa_ids';
+
 export function setAdminToken(token: string | null) {
   const key = activeTokenKey();
   if (token) localStorage.setItem(key, token);
-  else localStorage.removeItem(key);
+  else {
+    localStorage.removeItem(key);
+    // Never leak one user's workspace villa into the next user's session.
+    localStorage.removeItem(ACTIVE_VILLA_KEY);
+    localStorage.removeItem(ASSIGNED_VILLA_IDS_KEY);
+  }
+}
+
+function cachedAssignedVillaIds(): string[] | null {
+  try {
+    const raw = localStorage.getItem(ASSIGNED_VILLA_IDS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Keep the active-villa workspace consistent with the signed-in account:
+ * cache the account's assigned villas and heal a stale stored villa (left
+ * over from a previous user's session) back to the first assigned villa.
+ */
+function syncVillaScopeCache(user: { roles?: Array<{ scope?: string }>; assignedVillas?: Array<{ id: string }> } | null | undefined) {
+  if (typeof window === 'undefined' || !user) return;
+  const isSuper = (user.roles ?? []).some((r) => r.scope === 'super');
+  const assigned = (user.assignedVillas ?? []).map((v) => v.id).filter(Boolean);
+  if (isSuper || assigned.length === 0) {
+    localStorage.removeItem(ASSIGNED_VILLA_IDS_KEY);
+    return;
+  }
+  localStorage.setItem(ASSIGNED_VILLA_IDS_KEY, JSON.stringify(assigned));
+  const stored = localStorage.getItem(ACTIVE_VILLA_KEY);
+  if (!stored || !assigned.includes(stored)) {
+    localStorage.setItem(ACTIVE_VILLA_KEY, assigned[0]!);
+  }
 }
 
 function withOpsVillaScope(path: string, method?: string): string {
@@ -27,10 +66,16 @@ function withOpsVillaScope(path: string, method?: string): string {
   ) {
     return path;
   }
-  const villaId =
+  const candidate =
     new URLSearchParams(window.location.search).get('villa') ||
-    window.localStorage.getItem('aureva_active_villa_id') ||
+    window.localStorage.getItem(ACTIVE_VILLA_KEY) ||
     '';
+  const assigned = cachedAssignedVillaIds();
+  let villaId = candidate;
+  if (assigned && assigned.length > 0) {
+    // Ignore stale/unassigned candidates (previous session or hand-edited URL).
+    villaId = assigned.includes(candidate) ? candidate : assigned[0]!;
+  }
   if (!villaId) return path;
   return `${path}${path.includes('?') ? '&' : '?'}property_id=${encodeURIComponent(villaId)}`;
 }
@@ -64,16 +109,30 @@ export interface AdminUser {
   villa_name?: string | null;
   assignedVillas?: Array<{ id: string; name: string; region?: string }>;
   roles: Array<{ id: string; name: string; scope: 'operations' | 'super' }>;
+  permissions?: Array<{ module: string; action: string }>;
+}
+
+export function hasAdminPermission(user: AdminUser | null | undefined, module: string, action: string): boolean {
+  if (!user) return false;
+  if (user.roles.some((r) => r.scope === 'super')) return true;
+  return (user.permissions ?? []).some((p) => p.module === module && p.action === action);
 }
 
 export const adminApi = {
-  login: (email: string, password: string) =>
-    request<{ token: string; user: AdminUser }>('/auth/login', {
+  login: async (email: string, password: string) => {
+    const res = await request<{ token: string; user: AdminUser }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
-    }),
+    });
+    syncVillaScopeCache(res.user);
+    return res;
+  },
   logout: () => request<{ ok: true }>('/auth/logout', { method: 'POST', keepalive: true }),
-  me: () => request<{ user: AdminUser }>('/auth/me'),
+  me: async () => {
+    const res = await request<{ user: AdminUser }>('/auth/me');
+    syncVillaScopeCache(res.user);
+    return res;
+  },
 
   // Operations Admin
   getOpsReservations: (propertyId?: string) =>
@@ -87,6 +146,62 @@ export const adminApi = {
     }),
   getOpsReservationAudit: (id: string) => request<{ audits: OpsAuditEntry[] }>(`/ops/reservations/${id}/audit`),
   getOpsGuests: () => request<{ guests: OpsGuest[] }>('/ops/guests'),
+  updateOpsGuest: (
+    id: string,
+    payload: { full_name?: string; email?: string; phone?: string | null; preferences?: string | null }
+  ) =>
+    request<{ ok: true }>(`/ops/guests/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteOpsGuest: (id: string) => request<{ ok: true }>(`/ops/guests/${id}`, { method: 'DELETE' }),
+  deleteOpsRoom: (id: string) => request<{ ok: true }>(`/ops/rooms/${id}`, { method: 'DELETE' }),
+  createOpsHousekeeping: (payload: {
+    property_id: string;
+    room_id: string;
+    task_type?: string;
+    assigned_to?: string | null;
+    due_date?: string | null;
+    status?: string;
+  }) =>
+    request<{ ok: true; id: string }>('/ops/housekeeping', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteOpsHousekeeping: (id: string) => request<{ ok: true }>(`/ops/housekeeping/${id}`, { method: 'DELETE' }),
+  deleteMaintenance: (id: string) => request<{ ok: true }>(`/ops/maintenance/${id}`, { method: 'DELETE' }),
+  deleteLaundry: (id: string) => request<{ ok: true }>(`/ops/laundry/${id}`, { method: 'DELETE' }),
+  deleteAsset: (id: string) => request<{ ok: true }>(`/ops/assets/${id}`, { method: 'DELETE' }),
+  deleteAlert: (id: string) => request<{ ok: true }>(`/ops/alerts/${id}`, { method: 'DELETE' }),
+  deleteTask: (id: string) => request<{ ok: true }>(`/ops/tasks/${id}`, { method: 'DELETE' }),
+  updateSuperAlert: (id: string, payload: { status?: string; priority?: string; assigned_to?: string | null }) =>
+    request<{ ok: true }>(`/super/alerts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteSuperAlert: (id: string) => request<{ ok: true }>(`/super/alerts/${id}`, { method: 'DELETE' }),
+  deleteSuperCms: (id: string) => request<{ ok: true }>(`/super/cms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteSuperProperty: (id: string) => request<{ ok: true }>(`/super/properties/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createSuperProperty: (payload: {
+    name: string;
+    address: string;
+    region: string;
+    property_type?: string;
+    bedrooms?: number;
+    max_guests?: number;
+    nightly_rate_gbp?: number;
+    manager_id?: string | null;
+    cleaning_fee_gbp?: number;
+    minimum_nights?: number;
+    status?: string;
+    thumbnail?: string | null;
+    description?: string | null;
+    is_published?: boolean;
+  }) =>
+    request<{ ok: true; id: string }>('/super/properties', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getOpsFinance: () => request<OpsFinanceData>('/ops/finance'),
   recordOpsPayment: (id: string, paidGbp: number) =>
     request<{ ok: true }>(`/ops/reservations/${id}/payment`, {
@@ -103,6 +218,7 @@ export const adminApi = {
     }),
   updateMyProfile: (payload: {
     full_name?: string;
+    email?: string;
     mobile?: string;
     department?: string;
     current_password?: string;
@@ -126,7 +242,14 @@ export const adminApi = {
     }),
   updateOpsRoom: (
     id: string,
-    payload: { cleaning_status?: string; inventory_status?: string; maintenance_status?: string }
+    payload: {
+      cleaning_status?: string;
+      inventory_status?: string;
+      maintenance_status?: string;
+      name?: string;
+      room_type?: string;
+      max_occupancy?: number;
+    }
   ) =>
     request<{ ok: true }>(`/ops/rooms/${id}`, {
       method: 'PATCH',
@@ -192,6 +315,9 @@ export const adminApi = {
     request<{
       alerts: Array<{
         id: string;
+        property_id: string;
+        room_id?: string | null;
+        assigned_to?: string | null;
         property_name: string;
         room_name: string | null;
         category: string;
@@ -204,15 +330,18 @@ export const adminApi = {
         status: 'Open' | 'Acknowledged' | 'In Progress' | 'Resolved';
       }>;
     }>('/ops/alerts'),
-  updateAlertStatus: (id: string, status: string) =>
+  updateAlertStatus: (id: string, status: string | { status?: string; priority?: string; assigned_to?: string | null }) =>
     request<{ ok: true }>(`/ops/alerts/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(typeof status === 'string' ? { status } : status),
     }),
   getOpsAssets: () =>
     request<{
       assets: Array<{
         id: string;
+        property_id: string;
+        room_id?: string | null;
+        serial_number?: string | null;
         property_name: string;
         room_name: string | null;
         name: string;
@@ -225,6 +354,22 @@ export const adminApi = {
     request<{ ok: true }>(`/ops/assets/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    }),
+  updateAsset: (
+    id: string,
+    payload: {
+      name?: string;
+      brand?: string;
+      model?: string;
+      serial_number?: string | null;
+      room_id?: string | null;
+      property_id?: string;
+      status?: string;
+    }
+  ) =>
+    request<{ ok: true }>(`/ops/assets/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     }),
   getOpsProperties: () =>
     request<{
@@ -254,6 +399,9 @@ export const adminApi = {
     request<{
       tasks: Array<{
         id: string;
+        property_id: string;
+        room_id: string;
+        assigned_to?: string | null;
         property_name: string;
         room_name: string;
         task_type: string;
@@ -272,6 +420,10 @@ export const adminApi = {
       checklist_completed?: boolean;
       inspection_status?: string;
       inspection_notes?: string;
+      task_type?: string;
+      room_id?: string;
+      assigned_to?: string | null;
+      due_date?: string | null;
     }
   ) =>
     request<{ ok: true }>(`/ops/housekeeping/${id}`, {
@@ -282,6 +434,8 @@ export const adminApi = {
     request<{
       records: Array<{
         id: string;
+        property_id: string;
+        item_id: string;
         property_name: string;
         item_name: string;
         quantity: number;
@@ -290,10 +444,13 @@ export const adminApi = {
         updated_at?: string;
       }>;
     }>('/ops/laundry'),
-  updateLaundry: (id: string, stage: string) =>
+  updateLaundry: (
+    id: string,
+    stageOrPayload: string | { stage?: string; quantity?: number; item_id?: string; property_id?: string }
+  ) =>
     request<{ ok: true }>(`/ops/laundry/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ stage }),
+      body: JSON.stringify(typeof stageOrPayload === 'string' ? { stage: stageOrPayload } : stageOrPayload),
     }),
   createOpsLaundry: (payload: { property_id: string; item_id: string; quantity: number; stage?: string }) =>
     request<{ ok: true; id: string }>('/ops/laundry', {
@@ -334,6 +491,15 @@ export const adminApi = {
       body: JSON.stringify(payload),
     }),
   getOpsSuppliers: () => request<{ suppliers: OpsSupplier[] }>('/ops/suppliers'),
+  updateOpsSupplier: (
+    id: string,
+    payload: { name?: string; contact_email?: string | null; category?: string; lead_time_days?: number }
+  ) =>
+    request<{ ok: true }>(`/ops/suppliers/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteOpsSupplier: (id: string) => request<{ ok: true }>(`/ops/suppliers/${id}`, { method: 'DELETE' }),
   createOpsSupplier: (payload: { name: string; contact_email?: string; category?: string; lead_time_days?: number }) =>
     request<{ ok: true; id: string }>('/ops/suppliers', {
       method: 'POST',
@@ -352,15 +518,32 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  updateOpsPurchaseOrder: (id: string, status: string) =>
+  updateOpsPurchaseOrder: (
+    id: string,
+    statusOrPayload:
+      | string
+      | {
+          status?: string;
+          supplier_id?: string;
+          item_id?: string;
+          quantity?: number;
+          total_cost_gbp?: number;
+          expected_date?: string | null;
+          property_id?: string | null;
+        }
+  ) =>
     request<{ ok: true }>(`/ops/purchase-orders/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(typeof statusOrPayload === 'string' ? { status: statusOrPayload } : statusOrPayload),
     }),
+  deleteOpsPurchaseOrder: (id: string) => request<{ ok: true }>(`/ops/purchase-orders/${id}`, { method: 'DELETE' }),
   getOpsMaintenance: () =>
     request<{
       requests: Array<{
         id: string;
+        property_id: string;
+        room_id?: string | null;
+        assigned_to?: string | null;
         property_name: string;
         room_name: string | null;
         category: string;
@@ -373,10 +556,26 @@ export const adminApi = {
         due_date?: string | null;
       }>;
     }>('/ops/maintenance'),
-  updateMaintenance: (id: string, status: string) =>
+  updateMaintenance: (
+    id: string,
+    statusOrPayload:
+      | string
+      | {
+          status?: string;
+          title?: string;
+          description?: string | null;
+          category?: string;
+          priority?: string;
+          assigned_to?: string | null;
+          estimated_cost_gbp?: number;
+          due_date?: string | null;
+          room_id?: string | null;
+          property_id?: string;
+        }
+  ) =>
     request<{ ok: true }>(`/ops/maintenance/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(typeof statusOrPayload === 'string' ? { status: statusOrPayload } : statusOrPayload),
     }),
   getOpsTasks: () =>
     request<{
@@ -391,10 +590,24 @@ export const adminApi = {
         assignee_name: string | null;
       }>;
     }>('/ops/tasks'),
-  updateTask: (id: string, status: string) =>
+  updateTask: (
+    id: string,
+    statusOrPayload:
+      | string
+      | {
+          status?: string;
+          category?: string;
+          description?: string;
+          priority?: string;
+          assigned_to?: string | null;
+          due_date?: string | null;
+          room_id?: string | null;
+          property_id?: string;
+        }
+  ) =>
     request<{ ok: true }>(`/ops/tasks/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(typeof statusOrPayload === 'string' ? { status: statusOrPayload } : statusOrPayload),
     }),
   getOpsConversations: () => request<{ conversations: OpsConversation[] }>('/ops/conversations'),
   getMessages: (conversationId: string) =>
@@ -491,7 +704,25 @@ export const adminApi = {
         updated_at?: string;
       }>;
     }>('/super/dashboard'),
-  updateSuperProperty: (id: string, payload: { nightly_rate_gbp?: number; status?: string }) =>
+  updateSuperProperty: (
+    id: string,
+    payload: {
+      name?: string;
+      address?: string;
+      region?: string;
+      property_type?: string;
+      bedrooms?: number;
+      max_guests?: number;
+      nightly_rate_gbp?: number;
+      manager_id?: string | null;
+      cleaning_fee_gbp?: number;
+      minimum_nights?: number;
+      status?: string;
+      thumbnail?: string | null;
+      description?: string | null;
+      is_published?: boolean | number;
+    }
+  ) =>
     request<{ ok: true }>(`/super/properties/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
@@ -803,6 +1034,8 @@ export interface SuperPropertyDetail {
     bedrooms: number;
     max_guests: number;
     nightly_rate_gbp: number;
+    cleaning_fee_gbp?: number;
+    minimum_nights?: number;
     status: string;
     thumbnail: string | null;
     description: string | null;

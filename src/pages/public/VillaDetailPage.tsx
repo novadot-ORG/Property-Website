@@ -3,10 +3,15 @@ import { Link, useParams } from 'react-router-dom';
 import {
   Bath,
   BedDouble,
+  Building2,
   Check,
   Clock,
+  Compass,
+  Home,
+  Layers,
   MapPin,
   Shield,
+  Sparkles,
   Star,
   Users,
 } from 'lucide-react';
@@ -244,7 +249,10 @@ export function VillaDetailPage() {
 
             {/* Overview */}
             <section>
-              <h2 className="font-editorial text-3xl text-[#171916]">The Residence</h2>
+              <h2 className="flex items-center gap-2.5 font-editorial text-3xl text-[#171916]">
+                <Home className="h-6 w-6 text-[#9A5A17]" aria-hidden="true" />
+                The Residence
+              </h2>
               <p className="mt-4 font-sans text-base leading-relaxed text-[#343832]">{villa.tagline}</p>
               <p className="mt-4 font-sans text-base leading-relaxed text-[#343832]">
                 {villa.fullDescription}
@@ -262,7 +270,10 @@ export function VillaDetailPage() {
 
             {/* Amenities */}
             <section className="border-t border-[#E7E3DA] pt-10">
-              <h2 className="font-editorial text-3xl text-[#171916]">Key Amenities</h2>
+              <h2 className="flex items-center gap-2.5 font-editorial text-3xl text-[#171916]">
+                <Sparkles className="h-6 w-6 text-[#9A5A17]" aria-hidden="true" />
+                Key Amenities
+              </h2>
               <div className="mt-5 flex flex-wrap gap-2.5">
                 {villa.amenities.map((amenity) => (
                   <span
@@ -277,7 +288,10 @@ export function VillaDetailPage() {
 
             {/* Rooms & Floors */}
             <section className="border-t border-[#E7E3DA] pt-10">
-              <h2 className="font-editorial text-3xl text-[#171916]">Rooms &amp; Floors</h2>
+              <h2 className="flex items-center gap-2.5 font-editorial text-3xl text-[#171916]">
+                <Layers className="h-6 w-6 text-[#9A5A17]" aria-hidden="true" />
+                Rooms &amp; Floors
+              </h2>
               <div className="mt-6 grid gap-4 sm:grid-cols-2">
                 {villa.rooms.map((room) => (
                   <div key={room.id} className="border border-[#E7E3DA] bg-[#FFFFFF] p-5">
@@ -326,7 +340,10 @@ export function VillaDetailPage() {
 
             {/* Nearby */}
             <section className="border-t border-[#E7E3DA] pt-10">
-              <h2 className="font-editorial text-3xl text-[#171916]">Nearby</h2>
+              <h2 className="flex items-center gap-2.5 font-editorial text-3xl text-[#171916]">
+                <Compass className="h-6 w-6 text-[#9A5A17]" aria-hidden="true" />
+                Nearby
+              </h2>
               <ul className="mt-4 grid gap-2 text-sm text-[#343832] sm:grid-cols-2">
                 {villa.nearbyAttractions.map((place) => (
                   <li key={place}>• {place}</li>
@@ -336,7 +353,10 @@ export function VillaDetailPage() {
 
             {/* Guest Reviews */}
             <section className="border-t border-[#E7E3DA] pt-10">
-              <h2 className="font-editorial text-3xl text-[#171916]">Guest Impressions</h2>
+              <h2 className="flex items-center gap-2.5 font-editorial text-3xl text-[#171916]">
+                <Star className="h-6 w-6 text-[#9A5A17]" aria-hidden="true" />
+                Guest Impressions
+              </h2>
               {(hasDbReviews || import.meta.env.DEV) && <div className="mt-4 flex flex-wrap items-center gap-3">
                 <span className="font-sans text-3xl font-semibold text-[#171916]">
                   {hasDbReviews ? displayAverage.toFixed(1) : displayAverage.toFixed(2)}
@@ -498,7 +518,10 @@ export function VillaDetailPage() {
         {/* Similar Properties */}
         {similarVillas.length > 0 && (
           <section className="mt-20 border-t border-[#E7E3DA] pt-16">
-            <h2 className="font-editorial text-3xl text-[#171916]">Similar Residences</h2>
+            <h2 className="flex items-center gap-2.5 font-editorial text-3xl text-[#171916]">
+              <Building2 className="h-6 w-6 text-[#9A5A17]" aria-hidden="true" />
+              Similar Residences
+            </h2>
             <div className="mt-8 grid gap-8 md:grid-cols-2">
               {similarVillas.map((v) => (
                 <VillaCard key={v.id} villa={v} />
