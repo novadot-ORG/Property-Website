@@ -163,7 +163,7 @@ function computeBookingPricing(property, nights, tierId) {
 async function expireStaleMembership(email) {
   await db.prepare(
     `UPDATE Memberships SET status = 'Expired', updated_at = datetime('now')
-     WHERE email = ? AND status = 'Active' AND expires_at IS NOT NULL AND expires_at < datetime('now')`
+     WHERE email = ? AND status = 'Active' AND expires_at IS NOT NULL AND REPLACE(SUBSTR(expires_at, 1, 19), 'T', ' ') < datetime('now')`
   ).run(email);
 }
 
@@ -2072,6 +2072,16 @@ const server = http.createServer(async (req, res) => {
              ORDER BY l.updated_at DESC`
           )
           .all(propId);
+        const maintenanceRequests = await db
+          .prepare(
+            `SELECT m.*, rm.name AS room_name, u.full_name AS assigned_name
+             FROM MaintenanceRequests m
+             LEFT JOIN Rooms rm ON rm.id = m.room_id
+             LEFT JOIN Users u ON u.id = m.assigned_to
+             WHERE m.property_id = ?
+             ORDER BY m.created_at DESC`
+          )
+          .all(propId);
         const today = new Date().toISOString().slice(0, 10);
         const stats = {
           totalBookings: bookings.length,
@@ -2082,7 +2092,7 @@ const server = http.createServer(async (req, res) => {
           openAlerts: alerts.filter((a) => a.status !== 'Resolved').length,
           roomsReady: rooms.filter((r) => r.cleaning_status === 'Room Ready').length,
         };
-        return sendJson(res, 200, { property, rooms, bookings, alerts, housekeepingTasks, laundryRecords, stats });
+        return sendJson(res, 200, { property, rooms, bookings, alerts, housekeepingTasks, laundryRecords, maintenanceRequests, stats });
       }
 
       if (pathname === '/api/super/properties' && req.method === 'POST') {

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw, Search } from 'lucide-react';
 import { adminApi, getAdminToken } from '@/services/api/admin.api';
 import { PageHead } from '@/components/common/PageHead';
+import { TimeInput } from '@/components/ui/TimeInput';
 import { useActiveVilla } from '@/hooks/useActiveVilla';
 import { formatDateTimeDdMmYyyy } from '@/utils/date';
 
@@ -19,16 +20,6 @@ const fieldInputClass =
 const fieldSelectClass =
   'mt-1 w-full rounded-xl border border-[#EAE0D0] bg-white px-3 py-2 text-sm text-[#241B13]';
 
-const emptyLaundryDraft = {
-  property_id: '',
-  item_id: '',
-  clothes_type: 'Bath Towels',
-  quantity: '1',
-  given_time: '',
-  expected_time: '',
-  stage: 'Dirty',
-};
-
 export function OpsLaundryPage() {
   const navigate = useNavigate();
   const { villaName } = useActiveVilla();
@@ -43,12 +34,17 @@ export function OpsLaundryPage() {
   const [search, setSearch] = useState('');
   const [stageFilter, setStageFilter] = useState('All');
   const [showAddRecord, setShowAddRecord] = useState(false);
-  const [draft, setDraft] = useState(emptyLaundryDraft);
+  const [draft, setDraft] = useState({
+    property_id: '',
+    item_id: '',
+    clothes_type: 'Bath Towels',
+    quantity: '1',
+    given_time: '',
+    expected_time: '',
+    stage: 'Dirty',
+  });
   const [addError, setAddError] = useState<string | null>(null);
   const [actingRecordId, setActingRecordId] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editQuantity, setEditQuantity] = useState<string>('1');
-  const [editStage, setEditStage] = useState<string>('Dirty');
 
   const loadData = useCallback(async () => {
     const [laundryRes, summaryRes, propsRes, stockRes] = await Promise.all([
@@ -150,7 +146,15 @@ export function OpsLaundryPage() {
         quantity,
         stage: draft.stage,
       });
-      setDraft({ property_id: '', item_id: '', clothes_type: '', quantity: '1', given_time: '', expected_time: '', stage: 'Dirty' });
+      setDraft({
+        property_id: '',
+        item_id: '',
+        clothes_type: '',
+        quantity: '1',
+        given_time: '',
+        expected_time: '',
+        stage: 'Dirty',
+      });
       setAddError(null);
       setShowAddRecord(false);
       await loadData();
@@ -172,13 +176,13 @@ export function OpsLaundryPage() {
 
   const summaryCards = summary
     ? [
-        { label: 'Clean Usable', value: summary.cleanUsable, sub: 'In service', alert: false },
-        { label: 'Dirty', value: summary.dirty, sub: 'Awaiting wash', alert: false },
-        { label: 'Processing', value: summary.processing, sub: 'Washing · Drying · Ironing', alert: false },
-        { label: 'Ready', value: summary.ready, sub: 'Ready to return', alert: false },
-        { label: 'Damaged', value: summary.damaged, sub: 'Out of service', alert: summary.damaged > 0 },
-        { label: 'Missing', value: summary.missing, sub: 'Unaccounted', alert: summary.missing > 0 },
-      ]
+      { label: 'Clean Usable', value: summary.cleanUsable, sub: 'In service', alert: false },
+      { label: 'Dirty', value: summary.dirty, sub: 'Awaiting wash', alert: false },
+      { label: 'Processing', value: summary.processing, sub: 'Washing · Drying · Ironing', alert: false },
+      { label: 'Ready', value: summary.ready, sub: 'Ready to return', alert: false },
+      { label: 'Damaged', value: summary.damaged, sub: 'Out of service', alert: summary.damaged > 0 },
+      { label: 'Missing', value: summary.missing, sub: 'Unaccounted', alert: summary.missing > 0 },
+    ]
     : [];
 
   return (
@@ -190,7 +194,7 @@ export function OpsLaundryPage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => loadData().catch(() => {})}
+              onClick={() => loadData().catch(() => { })}
               className="inline-flex items-center gap-2 rounded-xl border border-[#EAE0D0] bg-[#FFFFFF] px-3 py-2 text-xs font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
             >
               <RefreshCw className="h-3.5 w-3.5" /> Refresh
@@ -224,9 +228,8 @@ export function OpsLaundryPage() {
             {summaryCards.map((card) => (
               <div
                 key={card.label}
-                className={`rounded-2xl border bg-[#FFFFFF] p-5 ${
-                  card.alert ? 'border-red-200' : 'border-[#EAE0D0]'
-                }`}
+                className={`rounded-2xl border bg-[#FFFFFF] p-5 ${card.alert ? 'border-red-200' : 'border-[#EAE0D0]'
+                  }`}
               >
                 <p className={`text-xs uppercase tracking-wider ${card.alert ? 'text-red-700' : 'text-[#9A5A17]'}`}>
                   {card.label}
@@ -317,19 +320,17 @@ export function OpsLaundryPage() {
               </label>
               <label className={fieldLabelClass}>
                 Given Time
-                <input
-                  type="time"
+                <TimeInput
                   value={draft.given_time}
-                  onChange={(e) => setDraft((d) => ({ ...d, given_time: e.target.value }))}
+                  onChange={(val) => setDraft((d) => ({ ...d, given_time: val }))}
                   className={fieldInputClass}
                 />
               </label>
               <label className={fieldLabelClass}>
                 Expected Return Time
-                <input
-                  type="time"
+                <TimeInput
                   value={draft.expected_time}
-                  onChange={(e) => setDraft((d) => ({ ...d, expected_time: e.target.value }))}
+                  onChange={(val) => setDraft((d) => ({ ...d, expected_time: val }))}
                   className={fieldInputClass}
                 />
               </label>
@@ -405,8 +406,7 @@ export function OpsLaundryPage() {
                     <th className="py-3 pr-4">Clothes</th>
                     <th className="py-3 pr-4">Arrived Time</th>
                     <th className="py-3 pr-4">Expected Time</th>
-                    <th className="py-3 pr-4">Stage</th>
-                    <th className="py-3">Action</th>
+                    <th className="py-3">Stage</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EAE0D0]/60">
@@ -415,19 +415,7 @@ export function OpsLaundryPage() {
                       <td className="py-3 pr-4 font-mono text-xs text-[#5B4632]">{record.id}</td>
                       <td className="py-3 pr-4 font-medium text-[#241B13]">{record.item_name}</td>
                       <td className="py-3 pr-4 text-[#5B4632]">{record.property_name}</td>
-                      <td className="py-3 pr-4 font-medium text-[#5B4632]">
-                        {editingId === record.id ? (
-                          <input
-                            type="number"
-                            min={1}
-                            value={editQuantity}
-                            onChange={(e) => setEditQuantity(e.target.value)}
-                            className="w-16 rounded-lg border border-[#EAE0D0] bg-white px-2 py-1 text-xs text-[#241B13]"
-                          />
-                        ) : (
-                          `${record.quantity} pcs`
-                        )}
-                      </td>
+                      <td className="py-3 pr-4 font-medium text-[#5B4632]">{record.quantity} pcs</td>
                       <td className="py-3 pr-4 whitespace-nowrap text-xs text-[#5B4632]">
                         {formatDateTimeDdMmYyyy(record.created_at || record.updated_at)}
                       </td>
@@ -437,28 +425,21 @@ export function OpsLaundryPage() {
                           : record.stage === 'Damaged' || record.stage === 'Missing'
                             ? '—'
                             : formatDateTimeDdMmYyyy(
-                                new Date(
-                                  new Date(record.created_at || record.updated_at || Date.now()).getTime() + 4 * 60 * 60 * 1000
-                                ).toISOString()
-                              )}
+                              new Date(
+                                new Date(record.created_at || record.updated_at || Date.now()).getTime() + 4 * 60 * 60 * 1000
+                              ).toISOString()
+                            )}
                       </td>
-                      <td className="py-3 pr-4">
+                      <td className="py-3">
                         <select
-                          value={editingId === record.id ? editStage : record.stage}
+                          value={record.stage}
                           disabled={actingRecordId === record.id}
-                          onChange={(e) => {
-                            if (editingId === record.id) {
-                              setEditStage(e.target.value);
-                            } else {
-                              handleStageChange(record, e.target.value);
-                            }
-                          }}
+                          onChange={(e) => handleStageChange(record, e.target.value)}
                           aria-label={`Stage for ${record.item_name} record ${record.id}`}
-                          className={`rounded-lg border px-2 py-1.5 text-xs ${
-                            record.stage === 'Damaged' || record.stage === 'Missing'
-                              ? 'border-red-300 bg-red-50 text-red-800'
-                              : 'border-[#EAE0D0] bg-[#FAF6EE] text-[#241B13]'
-                          }`}
+                          className={`rounded-lg border px-2 py-1.5 text-xs ${record.stage === 'Damaged' || record.stage === 'Missing'
+                            ? 'border-red-300 bg-red-50 text-red-800'
+                            : 'border-[#EAE0D0] bg-[#FAF6EE] text-[#241B13]'
+                            }`}
                         >
                           {LAUNDRY_STAGES.map((s) => (
                             <option key={s} value={s}>
@@ -466,49 +447,6 @@ export function OpsLaundryPage() {
                             </option>
                           ))}
                         </select>
-                      </td>
-                      <td className="py-3 whitespace-nowrap">
-                        {editingId === record.id ? (
-                          <div className="flex gap-1.5">
-                            <button
-                              type="button"
-                              disabled={actingRecordId === record.id}
-                              onClick={async () => {
-                                await handleStageChange(record, editStage);
-                                setRecords((prev) =>
-                                  prev.map((r) =>
-                                    r.id === record.id
-                                      ? { ...r, quantity: Math.max(1, Number(editQuantity) || r.quantity), stage: editStage }
-                                      : r
-                                  )
-                                );
-                                setEditingId(null);
-                              }}
-                              className="rounded-lg bg-[#241B13] px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-[#F4D9A0]"
-                            >
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingId(null)}
-                              className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-[#5B4632]"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingId(record.id);
-                              setEditQuantity(String(record.quantity));
-                              setEditStage(record.stage);
-                            }}
-                            className="rounded-lg border border-[#EAE0D0] bg-white px-2.5 py-1 text-[11px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
-                          >
-                            Edit
-                          </button>
-                        )}
                       </td>
                     </tr>
                   ))}

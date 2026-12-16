@@ -144,7 +144,7 @@ export function SuperVillaDetailPage() {
     );
   }
 
-  const { property, rooms, bookings, alerts, housekeepingTasks, laundryRecords, stats } = detail;
+  const { property, rooms, bookings, alerts, housekeepingTasks, laundryRecords, maintenanceRequests = [], stats } = detail;
 
   return (
     <div className="bg-[#FAF6EE] py-10">
@@ -435,6 +435,60 @@ export function SuperVillaDetailPage() {
                             {task.inspection_notes ? ` — ${task.inspection_notes}` : ''}
                           </span>
                         )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </SectionCard>
+
+        {/* Maintenance Requests */}
+        <SectionCard title="Maintenance Requests" count={maintenanceRequests.length}>
+          {maintenanceRequests.length === 0 ? (
+            <p className="text-xs text-[#5B4632]">No maintenance requests recorded for this villa.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[#EAE0D0] text-[11px] uppercase tracking-wider text-[#5B4632]">
+                    <th className="py-3 pr-4">Request</th>
+                    <th className="py-3 pr-4">Room</th>
+                    <th className="py-3 pr-4">Priority</th>
+                    <th className="py-3 pr-4">Assigned To</th>
+                    <th className="py-3 pr-4">Est. Cost</th>
+                    <th className="py-3 pr-4">Due</th>
+                    <th className="py-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAE0D0]/60">
+                  {maintenanceRequests.map((m) => (
+                    <tr key={m.id} className="hover:bg-[#FAF6EE]/60">
+                      <td className="py-3 pr-4">
+                        <p className="font-medium text-[#241B13]">{m.title}</p>
+                        <p className="text-[11px] text-[#5B4632]">
+                          {m.category || 'General'} · {m.id}
+                        </p>
+                      </td>
+                      <td className="py-3 pr-4 text-[#5B4632]">{m.room_name || '—'}</td>
+                      <td className="py-3 pr-4">
+                        <span className="inline-block rounded-md bg-[#241B13] px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white">
+                          {m.priority}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-4 text-[#5B4632]">{m.assigned_name || 'Unassigned'}</td>
+                      <td className="py-3 pr-4 text-[#5B4632]">{formatCurrencyGbp(m.estimated_cost_gbp || 0)}</td>
+                      <td className="py-3 pr-4 text-[#5B4632]">{m.due_date ? formatDateDdMmYyyy(m.due_date) : '—'}</td>
+                      <td className="py-3">
+                        <span
+                          className={`inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-wider ${pillClass(
+                            m.status,
+                            ['Completed', 'Verified']
+                          )}`}
+                        >
+                          {m.status}
+                        </span>
                       </td>
                     </tr>
                   ))}

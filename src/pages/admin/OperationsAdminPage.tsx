@@ -25,7 +25,6 @@ import { Badge } from '@/components/ui/Badge';
 type OpsTab = 'my-villa' | 'alerts';
 
 // The dashboard replaced the local-only caretaker workspace.
-const legacyWorkspaceEnabled = false;
 const OPS_TABS: OpsTab[] = ['my-villa', 'alerts'];
 
 interface BuyRequest {
@@ -1190,9 +1189,19 @@ export function OperationsAdminPage() {
           );
         })()}
 
-        {tab === 'alerts' && (
-          <div className="mt-6 space-y-3">
-            {alerts.filter((a) => a.status !== 'Resolved').map((a) => (
+        {tab === 'alerts' && (() => {
+          const openAlerts = alerts.filter((a) => a.status !== 'Resolved');
+          return (
+            <div className="mt-6 space-y-3">
+              {openAlerts.length === 0 ? (
+                <div className="rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-8 text-center">
+                  <p className="font-editorial text-xl text-[#241B13]">No Open Alerts</p>
+                  <p className="mt-1 text-xs text-[#5B4632]">
+                    All clear — no unresolved operational alerts for this villa.
+                  </p>
+                </div>
+              ) : (
+                openAlerts.map((a) => (
               <div
                 key={a.id}
                 className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#EAE0D0] bg-[#FFFFFF] p-5"
@@ -1231,9 +1240,11 @@ export function OperationsAdminPage() {
                   <option value="Resolved">Resolved</option>
                 </select>
               </div>
-            ))}
-          </div>
-        )}
+                ))
+              )}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

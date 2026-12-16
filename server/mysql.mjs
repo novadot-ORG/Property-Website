@@ -16,8 +16,16 @@ const MYSQL_CONFIG = {
 let pool = null;
 const txStorage = new AsyncLocalStorage();
 
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
 function normalizeParams(params) {
-  return params.map((v) => (v === undefined ? null : v));
+  return params.map((v) => {
+    if (v === undefined) return null;
+    if (typeof v === 'string' && ISO_DATETIME_RE.test(v)) {
+      return v.slice(0, 19).replace('T', ' ');
+    }
+    return v;
+  });
 }
 
 export async function getPool() {

@@ -40,7 +40,6 @@ export function OpsBookingsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [actingBookingId, setActingBookingId] = useState<string | null>(null);
-  const [confirmingCancelId, setConfirmingCancelId] = useState<string | null>(null);
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
   const [historyByBooking, setHistoryByBooking] = useState<Record<string, OpsAuditEntry[]>>({});
   const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
@@ -137,7 +136,6 @@ export function OpsBookingsPage() {
     setActingBookingId(booking.id);
     try {
       await adminApi.updateOpsReservationStatus(booking.id, nextStatus);
-      setConfirmingCancelId(null);
       setBanner(
         nextStatus === 'Checked-Out'
           ? `Booking ${booking.id} checked out — villa work pack auto-assigned to start 1 hour after checkout (linen strip & clothes wash, essential-kit change, cleaning, final inspection). Track it live in Housekeeping.`
@@ -232,37 +230,7 @@ export function OpsBookingsPage() {
               Check Out
             </button>
           )}
-          {b.status !== 'Cancelled' && b.status !== 'Checked-Out' &&
-            (confirmingCancelId === b.id ? (
-              <>
-                <span className="whitespace-nowrap text-[10px] font-medium uppercase tracking-wider text-red-700">
-                  Cancel?
-                </span>
-                <button
-                  type="button"
-                  disabled={actingBookingId === b.id}
-                  onClick={() => handleStatus(b, 'Cancelled')}
-                  className="whitespace-nowrap rounded-lg bg-red-700 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-white hover:bg-red-800 disabled:opacity-50"
-                >
-                  Yes, Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmingCancelId(null)}
-                  className="whitespace-nowrap rounded-lg border border-[#EAE0D0] bg-[#FAF6EE] px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-[#5B4632] hover:border-[#5B4632]"
-                >
-                  Keep
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmingCancelId(b.id)}
-                className="whitespace-nowrap rounded-lg border border-red-300 bg-[#FAF6EE] px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-red-700 hover:bg-red-50"
-              >
-                Cancel
-              </button>
-            ))}
+
         </div>
       </td>
     </tr>

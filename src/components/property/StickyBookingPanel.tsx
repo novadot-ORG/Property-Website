@@ -107,8 +107,8 @@ export function StickyBookingPanel({
   const todayIso = todayIsoLocal();
   const [checkIn, setCheckIn] = useState(initialCheckIn || pendingBooking?.checkIn || '');
   const [checkOut, setCheckOut] = useState(initialCheckOut || pendingBooking?.checkOut || '');
-  const [checkInTime, setCheckInTime] = useState(pendingBooking?.checkInTime || '15:00');
-  const [checkOutTime, setCheckOutTime] = useState(pendingBooking?.checkOutTime || '11:00');
+  const [checkInTime, setCheckInTime] = useState(pendingBooking?.checkInTime || '');
+  const [checkOutTime, setCheckOutTime] = useState(pendingBooking?.checkOutTime || '');
   const [adults, setAdults] = useState(pendingBooking?.adults || 2);
   const [children, setChildren] = useState(pendingBooking?.children ?? 0);
   const [specialRequests, setSpecialRequests] = useState(pendingBooking?.specialRequests ?? '');
@@ -420,17 +420,6 @@ export function StickyBookingPanel({
             >
               View My Bookings
             </Link>
-            <Button
-              variant="outline"
-              size="sm"
-              className="w-full"
-              onClick={() => {
-                setSubmittedRef(null);
-                setSubmittedPricing(null);
-              }}
-            >
-              Adjust Dates
-            </Button>
           </div>
         </div>
       ) : (
@@ -501,6 +490,7 @@ export function StickyBookingPanel({
                 id="booking-checkout-time"
                 value={checkOutTime}
                 onChange={setCheckOutTime}
+                align="right"
               />
             </div>
           </div>
@@ -622,12 +612,20 @@ export function StickyBookingPanel({
               </div>
             </div>
           ) : (
-            <p className="text-xs text-[#5B4632]">
-              Members save 5%–15% (one offer, never stacked).{' '}
-              <Link to={ROUTES.membership} className="font-medium text-[#171916] underline">
-                Explore Membership
-              </Link>
-            </p>
+            <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-[#FFF6D6] to-[#FDE8B4] px-3.5 py-2.5 text-[#241B13] shadow-xs">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A5A17]">
+                Membership Offers
+              </p>
+              <p className="mt-1 text-xs font-medium sm:text-sm">
+                Members save <strong className="font-bold text-[#9A5A17]">5%–15% OFF</strong> on stays
+              </p>
+              <p className="mt-0.5 text-[11px] text-[#5B4632]">
+                One offer applies per booking — never stacked.{' '}
+                <Link to={ROUTES.membership} className="font-semibold text-[#9A5A17] underline">
+                  Explore Membership
+                </Link>
+              </p>
+            </div>
           )}
 
           {nights > 0 && (

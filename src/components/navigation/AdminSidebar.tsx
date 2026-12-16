@@ -587,9 +587,13 @@ export function AdminSidebar({
             </div>
           ) : (
             <div className="flex items-center gap-2 px-1 py-1">
-              <span className="min-w-0 flex-1 truncate text-xs text-[#5B4632]" title={userEmail}>
+              <Link
+                to={scope === 'super' ? '/admin/super/settings' : '/admin/operations/settings'}
+                className="min-w-0 flex-1 truncate text-xs text-[#5B4632] transition-colors hover:text-[#9A5A17] hover:underline"
+                title={`${userEmail} — Open Settings`}
+              >
                 {userEmail}
-              </span>
+              </Link>
               <button
                 type="button"
                 onClick={handleSignOut}

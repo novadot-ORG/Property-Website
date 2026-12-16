@@ -433,14 +433,44 @@ export function GuestProfilePage() {
               </div>
 
               {membershipTierDetails && (
-                <ul className="mt-4 grid gap-2 border-t border-[#EAE0D0] pt-4 sm:grid-cols-2">
-                  {membershipTierDetails.benefits.map((benefit) => (
-                    <li key={benefit} className="flex items-start gap-2 text-xs text-[#241B13]">
-                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9A5A17]" aria-hidden="true" />
-                      <span>{benefit}</span>
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <div className="mt-4 rounded-xl border border-amber-300 bg-gradient-to-r from-[#FFF6D6] to-[#FDE8B4] px-4 py-3 text-[#241B13] shadow-xs">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#9A5A17]">
+                      {membershipTierDetails.id} Member Offers
+                    </p>
+                    <p className="mt-1 text-sm font-medium">
+                      {membershipTierDetails.id === 'Seasonal Retreat' && (
+                        <>
+                          <strong className="font-bold text-[#9A5A17]">5% OFF</strong> member savings on every stay
+                        </>
+                      )}
+                      {membershipTierDetails.id === 'Private Estate' && (
+                        <>
+                          Under 5 nights <strong className="font-bold text-[#9A5A17]">5% OFF</strong> · 5+ nights{' '}
+                          <strong className="font-bold text-[#9A5A17]">10% OFF</strong>
+                        </>
+                      )}
+                      {membershipTierDetails.id === 'Founding Member' && (
+                        <>
+                          Under 5 nights <strong className="font-bold text-[#9A5A17]">5% OFF</strong> · 5–9 nights{' '}
+                          <strong className="font-bold text-[#9A5A17]">10% OFF</strong> · 10+ nights{' '}
+                          <strong className="font-bold text-[#9A5A17]">15% OFF</strong>
+                        </>
+                      )}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#5B4632]">
+                      One offer applies per booking — never stacked.
+                    </p>
+                  </div>
+                  <ul className="mt-4 grid gap-2 border-t border-[#EAE0D0] pt-4 sm:grid-cols-2">
+                    {membershipTierDetails.benefits.map((benefit) => (
+                      <li key={benefit} className="flex items-start gap-2 text-xs text-[#241B13]">
+                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#9A5A17]" aria-hidden="true" />
+                        <span>{benefit}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
               )}
             </div>
           ) : (

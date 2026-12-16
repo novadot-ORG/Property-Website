@@ -1,218 +1,220 @@
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { Clock } from 'lucide-react';
 import { cn } from '@/utils/cn';
 
 export interface TimeInputProps {
-  id: string;
-  value: string; // 24h HH:MM or ''
-  onChange: (value: string) => void;
+  id?: string;
+  value: string; // "HH:MM" (24h) or ""
+  onChange: (hhmm: string) => void;
   className?: string;
+  placeholder?: string;
+  align?: 'left' | 'right';
 }
 
-type Period = 'AM' | 'PM';
+const HOURS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
+const MINUTES = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
+const PERIODS = ['AM', 'PM'] as const;
 
-interface ParsedTime {
-  hour12: string; // '01'..'12'
-  minute: string; // '00'..'59'
-  period: Period;
-}
-
-const HOURS_12 = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
-const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
-const PERIODS: Period[] = ['AM', 'PM'];
-const POPUP_WIDTH = 224;
-const POPUP_HEIGHT = 240;
-
-function parse24h(hhmm: string): ParsedTime | null {
-  const match = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());
-  if (!match) return null;
-  const h24 = Number(match[1]);
-  const m = Number(match[2]);
-  if (!Number.isInteger(h24) || !Number.isInteger(m) || h24 < 0 || h24 > 23 || m < 0 || m > 59) {
-    return null;
-  }
-  const period: Period = h24 >= 12 ? 'PM' : 'AM';
+function parse24h(value: string): { hour: string; minute: string; period: 'AM' | 'PM' } | null {
+  if (!value || !/^\d{2}:\d{2}$/.test(value)) return null;
+  const [hStr, mStr] = value.split(':');
+  const h24 = Number(hStr);
+  const period: 'AM' | 'PM' = h24 >= 12 ? 'PM' : 'AM';
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
   return {
-    hour12: String(h12).padStart(2, '0'),
-    minute: String(m).padStart(2, '0'),
+    hour: String(h12).padStart(2, '0'),
+    minute: mStr ?? '00',
     period,
   };
 }
 
-function to24h(hour12: string, minute: string, period: Period): string {
-  let h = Number(hour12) % 12;
+function to24h(hour: string, minute: string, period: 'AM' | 'PM'): string {
+  let h = Number(hour) % 12;
   if (period === 'PM') h += 12;
   return `${String(h).padStart(2, '0')}:${minute}`;
 }
 
-export function TimeInput({ id, value, onChange, className }: TimeInputProps) {
+export function TimeInput({
+  id,
+  value,
+  onChange,
+  className,
+  placeholder = '--:-- --',
+  align = 'left',
+}: TimeInputProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+
+  const parsed = parse24h(value);
+  const [draftHour, setDraftHour] = useState<string>(parsed?.hour ?? '09');
+  const [draftMinute, setDraftMinute] = useState<string>(parsed?.minute ?? '00');
+  const [draftPeriod, setDraftPeriod] = useState<'AM' | 'PM'>(parsed?.period ?? 'AM');
   const [picked, setPicked] = useState<{ hour: boolean; minute: boolean; period: boolean }>({
     hour: false,
     minute: false,
     period: false,
   });
 
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popupRef = useRef<HTMLDivElement>(null);
-
-  const parsed = parse24h(value);
-  const activeHour = parsed?.hour12 ?? '12';
-  const activeMinute = parsed?.minute ?? '00';
-  const activePeriod: Period = parsed?.period ?? 'PM';
-
-  const openPicker = () => {
-    if (triggerRef.current) {
-      const rect = triggerRef.current.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const top =
-        spaceBelow >= POPUP_HEIGHT + 8
-          ? rect.bottom + 4
-          : Math.max(8, rect.top - POPUP_HEIGHT - 4);
-      const left = Math.min(rect.left, Math.max(8, window.innerWidth - POPUP_WIDTH - 8));
-      setCoords({ top, left });
+  useEffect(() => {
+    const p = parse24h(value);
+    if (p) {
+      setDraftHour(p.hour);
+      setDraftMinute(p.minute);
+      setDraftPeriod(p.period);
     }
-    setPicked({ hour: false, minute: false, period: false });
-    setOpen((prev) => !prev);
-  };
+  }, [value]);
 
   useEffect(() => {
     if (!open) return;
-
-    const handlePointerDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (triggerRef.current?.contains(target) || popupRef.current?.contains(target)) return;
-      setOpen(false);
+    const handleOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
     };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
     };
   }, [open]);
 
-  const handleSelectPart = (part: 'hour' | 'minute' | 'period', nextVal: string) => {
-    const nextHour = part === 'hour' ? nextVal : activeHour;
-    const nextMinute = part === 'minute' ? nextVal : activeMinute;
-    const nextPeriod: Period = part === 'period' ? (nextVal as Period) : activePeriod;
+  const handleOpenToggle = () => {
+    if (!open) {
+      setPicked({ hour: false, minute: false, period: false });
+    }
+    setOpen((prev) => !prev);
+  };
 
-    onChange(to24h(nextHour, nextMinute, nextPeriod));
-
-    const nextPicked = { ...picked, [part]: true };
+  const applySelection = (
+    nextHour: string,
+    nextMinute: string,
+    nextPeriod: 'AM' | 'PM',
+    nextPicked: { hour: boolean; minute: boolean; period: boolean }
+  ) => {
+    setDraftHour(nextHour);
+    setDraftMinute(nextMinute);
+    setDraftPeriod(nextPeriod);
     setPicked(nextPicked);
+    onChange(to24h(nextHour, nextMinute, nextPeriod));
 
     if (nextPicked.hour && nextPicked.minute && nextPicked.period) {
       setOpen(false);
     }
   };
 
+  const displayLabel = parsed ? `${parsed.hour}:${parsed.minute} ${parsed.period}` : placeholder;
+
   return (
-    <>
+    <div ref={containerRef} className="relative">
       <button
-        ref={triggerRef}
         id={id}
         type="button"
-        onClick={openPicker}
-        aria-haspopup="dialog"
+        onClick={handleOpenToggle}
         aria-expanded={open}
         className={cn(
-          'flex w-full cursor-pointer items-center justify-between border border-[#EAE0D0] bg-[#FAF6EE]/40 px-3 py-2 text-left text-sm transition-colors hover:border-[#D5B77A]',
-          parsed ? 'text-[#241B13]' : 'text-[#5B4632]/70',
-          open && 'border-[#9A5A17] ring-1 ring-[#9A5A17]/30',
+          'flex w-full items-center justify-between text-left focus:outline-none',
           className
         )}
       >
-        <span>{parsed ? `${parsed.hour12}:${parsed.minute} ${parsed.period}` : 'HH:MM'}</span>
+        <span className={parsed ? 'text-[#241B13]' : 'text-[#5B4632]/60'}>{displayLabel}</span>
         <Clock className="h-4 w-4 shrink-0 text-[#5B4632]" aria-hidden="true" />
       </button>
 
-      {open &&
-        createPortal(
-          <div
-            ref={popupRef}
-            role="dialog"
-            aria-label="Select time"
-            style={{ top: coords.top, left: coords.left, width: POPUP_WIDTH, height: POPUP_HEIGHT }}
-            className="fixed z-[120] grid grid-cols-3 overflow-hidden rounded-lg border border-[#EAE0D0] bg-white shadow-[0_18px_40px_-12px_rgba(36,27,19,0.28)]"
-          >
+      {open && (
+        <div
+          className={cn(
+            'absolute z-50 mt-2 w-60 rounded-xl border border-[#EAE0D0] bg-[#FFFFFF] p-3 shadow-[0_18px_45px_-12px_rgba(36,27,19,0.25)]',
+            align === 'right' ? 'right-0' : 'left-0'
+          )}
+        >
+          <div className="mb-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#9A5A17]">
+            <span>Select Hour · Min · AM/PM</span>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
             {/* Hours */}
-            <div className="overflow-y-auto border-r border-[#EAE0D0]/70 p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-              {HOURS_12.map((h) => {
-                const selected = parsed?.hour12 === h || (!parsed && h === activeHour);
-                return (
+            <div className="max-h-44 overflow-y-auto pr-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+              <p className="mb-1 text-center text-[10px] font-semibold uppercase text-[#5B4632]">Hr</p>
+              <div className="space-y-1">
+                {HOURS.map((h) => (
                   <button
                     key={h}
                     type="button"
-                    onClick={() => handleSelectPart('hour', h)}
+                    onClick={() =>
+                      applySelection(h, draftMinute, draftPeriod, { ...picked, hour: true })
+                    }
                     className={cn(
-                      'block w-full rounded px-2 py-1.5 text-center text-xs font-medium transition-colors',
-                      selected && (picked.hour || parsed)
-                        ? 'bg-[#18271D] text-[#FBE8AC]'
-                        : 'text-[#241B13] hover:bg-[#FAF6EE]'
+                      'w-full rounded-lg py-1 text-xs font-medium transition-colors',
+                      draftHour === h && picked.hour
+                        ? 'bg-[#241B13] text-[#F4D9A0]'
+                        : draftHour === h && parsed
+                          ? 'bg-[#EFE7D8] text-[#241B13]'
+                          : 'text-[#5B4632] hover:bg-[#FAF6EE]'
                     )}
                   >
                     {h}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
 
             {/* Minutes */}
-            <div className="overflow-y-auto border-r border-[#EAE0D0]/70 p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-              {MINUTES.map((m) => {
-                const selected = parsed?.minute === m || (!parsed && m === activeMinute);
-                return (
+            <div className="max-h-44 overflow-y-auto pr-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+              <p className="mb-1 text-center text-[10px] font-semibold uppercase text-[#5B4632]">Min</p>
+              <div className="space-y-1">
+                {MINUTES.map((m) => (
                   <button
                     key={m}
                     type="button"
-                    onClick={() => handleSelectPart('minute', m)}
+                    onClick={() =>
+                      applySelection(draftHour, m, draftPeriod, { ...picked, minute: true })
+                    }
                     className={cn(
-                      'block w-full rounded px-2 py-1.5 text-center text-xs font-medium transition-colors',
-                      selected && (picked.minute || parsed)
-                        ? 'bg-[#18271D] text-[#FBE8AC]'
-                        : 'text-[#241B13] hover:bg-[#FAF6EE]'
+                      'w-full rounded-lg py-1 text-xs font-medium transition-colors',
+                      draftMinute === m && picked.minute
+                        ? 'bg-[#241B13] text-[#F4D9A0]'
+                        : draftMinute === m && parsed
+                          ? 'bg-[#EFE7D8] text-[#241B13]'
+                          : 'text-[#5B4632] hover:bg-[#FAF6EE]'
                     )}
                   >
                     {m}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
 
             {/* AM / PM */}
-            <div className="overflow-y-auto p-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-              {PERIODS.map((p) => {
-                const selected = parsed?.period === p || (!parsed && p === activePeriod);
-                return (
+            <div>
+              <p className="mb-1 text-center text-[10px] font-semibold uppercase text-[#5B4632]">Period</p>
+              <div className="space-y-1">
+                {PERIODS.map((p) => (
                   <button
                     key={p}
                     type="button"
-                    onClick={() => handleSelectPart('period', p)}
+                    onClick={() =>
+                      applySelection(draftHour, draftMinute, p, { ...picked, period: true })
+                    }
                     className={cn(
-                      'block w-full rounded px-2 py-1.5 text-center text-xs font-medium transition-colors',
-                      selected && (picked.period || parsed)
-                        ? 'bg-[#18271D] text-[#FBE8AC]'
-                        : 'text-[#241B13] hover:bg-[#FAF6EE]'
+                      'w-full rounded-lg py-1.5 text-xs font-semibold transition-colors',
+                      draftPeriod === p && picked.period
+                        ? 'bg-[#241B13] text-[#F4D9A0]'
+                        : draftPeriod === p && parsed
+                          ? 'bg-[#EFE7D8] text-[#241B13]'
+                          : 'text-[#5B4632] hover:bg-[#FAF6EE]'
                     )}
                   >
                     {p}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
-          </div>,
-          document.body
-        )}
-    </>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
-

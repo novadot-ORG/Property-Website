@@ -820,6 +820,21 @@ export interface SuperPropertyDetail {
     stage: string;
     updated_at?: string;
   }>;
+  maintenanceRequests?: Array<{
+    id: string;
+    property_id: string;
+    room_id: string | null;
+    room_name: string | null;
+    title: string;
+    category: string | null;
+    priority: string;
+    assigned_to: string | null;
+    assigned_name: string | null;
+    estimated_cost_gbp: number;
+    due_date: string | null;
+    status: string;
+    created_at: string;
+  }>;
   stats: {
     totalBookings: number;
     upcomingBookings: number;
