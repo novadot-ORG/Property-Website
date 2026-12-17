@@ -3,13 +3,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { all, exec, get, run, transaction } from './mysql.mjs';
-import { seedOperationsMaster } from './seedOperationsMaster.mjs';
 
 const production = process.env.NODE_ENV === 'production';
-const { seedDatabase } = production
-  ? await import('./seedProduction.mjs')
-  : await import('./seedDevelopment.mjs');
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(__dirname, 'schema.mysql.sql');
 
@@ -55,7 +50,37 @@ export function withTransaction(fn) {
   return transaction(() => fn());
 }
 
+async function insertRoles() {
+  const roles = [
+    ['role-ops-mgr', 'Operations Manager', 'operations', 'Full villa operations oversight'],
+    ['role-inv-mgr', 'Inventory Manager', 'operations', 'Warehouse, stock transfers & shortages'],
+    ['role-hk-mgr', 'Housekeeping Manager', 'operations', 'Housekeeping schedules & room readiness'],
+    ['role-hk-staff', 'Housekeeping Staff', 'operations', 'Room cleaning & checklists'],
+    ['role-mnt-mgr', 'Maintenance Manager', 'operations', 'Appliances & maintenance dispatch'],
+    ['role-mnt-tech', 'Maintenance Technician', 'operations', 'Repairs & asset inspections'],
+    ['role-lnd-mgr', 'Laundry Manager', 'operations', 'Linen & laundry lifecycle'],
+    ['role-prop-mgr', 'Property Manager', 'operations', 'Property-level operations'],
+    ['role-super-admin', 'Super Administrator', 'super', 'Full system, business, CMS & operations access'],
+    ['role-owner', 'Business Owner', 'super', 'Executive business & operational visibility'],
+    ['role-finance', 'Finance Administrator', 'super', 'Revenue, invoices, refunds & expenses'],
+    ['role-web-admin', 'Website Administrator', 'super', 'CMS pages, media & SEO'],
+    ['role-res-admin', 'Reservation Administrator', 'super', 'Bookings, calendar & guest CRM'],
+  ];
+  const insertRole = db.prepare(
+    'INSERT OR IGNORE INTO Roles (id, name, scope, description) VALUES (?, ?, ?, ?)'
+  );
+  for (const r of roles) await insertRole.run(...r);
+}
+
 export async function initDatabase() {
+  // The deployment provisions the schema separately. The service only needs DML privileges.
+  if (production) {
+    const { seedDatabase } = await import('./seedProduction.mjs');
+    await seedDatabase(db, hashPassword, withTransaction, insertRoles);
+    return;
+  }
+
+  const { seedOperationsMaster } = await import('./seedOperationsMaster.mjs');
   const schema = fs.readFileSync(SCHEMA_PATH, 'utf8');
   await exec(schema);
 
@@ -81,7 +106,7 @@ export async function initDatabase() {
   ).run();
   const opsHash = hashPassword('Operations123!');
   for (const [id, email, name] of opsManagers) {
-    insertOpsUser.run(id, email, opsHash, name, 'Operations');
+    await insertOpsUser.run(id, email, opsHash, name, 'Operations');
     await insertOpsRole.run(id, 'role-ops-mgr');
   }
 
@@ -108,25 +133,7 @@ export async function initDatabase() {
   if (existingSeedAdmin) return;
 
   await withTransaction(async () => {
-    const roles = [
-      ['role-ops-mgr', 'Operations Manager', 'operations', 'Full villa operations oversight'],
-      ['role-inv-mgr', 'Inventory Manager', 'operations', 'Warehouse, stock transfers & shortages'],
-      ['role-hk-mgr', 'Housekeeping Manager', 'operations', 'Housekeeping schedules & room readiness'],
-      ['role-hk-staff', 'Housekeeping Staff', 'operations', 'Room cleaning & checklists'],
-      ['role-mnt-mgr', 'Maintenance Manager', 'operations', 'Appliances & maintenance dispatch'],
-      ['role-mnt-tech', 'Maintenance Technician', 'operations', 'Repairs & asset inspections'],
-      ['role-lnd-mgr', 'Laundry Manager', 'operations', 'Linen & laundry lifecycle'],
-      ['role-prop-mgr', 'Property Manager', 'operations', 'Property-level operations'],
-      ['role-super-admin', 'Super Administrator', 'super', 'Full system, business, CMS & operations access'],
-      ['role-owner', 'Business Owner', 'super', 'Executive business & operational visibility'],
-      ['role-finance', 'Finance Administrator', 'super', 'Revenue, invoices, refunds & expenses'],
-      ['role-web-admin', 'Website Administrator', 'super', 'CMS pages, media & SEO'],
-      ['role-res-admin', 'Reservation Administrator', 'super', 'Bookings, calendar & guest CRM'],
-    ];
-    const insertRole = await db.prepare(
-      'INSERT OR IGNORE INTO Roles (id, name, scope, description) VALUES (?, ?, ?, ?)'
-    );
-    for (const r of roles) insertRole.run(...r);
+    await insertRoles();
 
     const users = [
       ['usr-ops', 'ops@aureva.co.uk', hashPassword('Operations123!'), 'Arthur Pendelton', 'Operations', 1, 'VILLA-01'],

@@ -5,14 +5,18 @@ import { authenticateRequest, can, getUserWithRoles, hasScope, revokeToken, sign
 
 await initDatabase();
 
+const production = process.env.NODE_ENV === 'production';
+const corsHeaders = production ? {} : {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
 const PORT = Number(process.env.PORT || 4000);
 
 function sendJson(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    ...corsHeaders,
   });
   res.end(JSON.stringify(data));
 }
@@ -58,12 +62,14 @@ const PERMISSION_CATALOG = [
 ];
 
 function opsRoleGranted(perm) {
+  if (production && perm.action === 'delete') return false;
   if (['users', 'cms', 'analytics', 'audit'].includes(perm.module)) return false;
   if (perm.module === 'reservations' && (perm.action === 'create' || perm.action === 'delete')) return false;
   return true;
 }
 
 async function ensurePermissionsSeeded() {
+  if (production && await db.prepare('SELECT 1 FROM Permissions LIMIT 1').get()) return;
   await withTransaction(async () => {
     const insertPerm = db.prepare('INSERT OR IGNORE INTO Permissions (id, module, action) VALUES (?, ?, ?)');
     for (const [module, action] of PERMISSION_CATALOG) {
@@ -89,6 +95,31 @@ async function ensurePermissionsSeeded() {
 }
 
 await ensurePermissionsSeeded();
+
+async function hasGuestRecords(email) {
+  return await db.prepare('SELECT 1 FROM Guests WHERE email = ?').get(email) ||
+    await db.prepare('SELECT 1 FROM Memberships WHERE email = ? LIMIT 1').get(email);
+}
+
+function isCalendarDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+// Serialize bookings for a villa before checking for overlapping stays.
+async function checkAvailability(propertyId, start, end, exceptId = null, publicBooking = false) {
+  if (!isCalendarDate(start) || !isCalendarDate(end) || end <= start) throw new Error('INVALID_DATES');
+  const property = await db.prepare('SELECT status, is_published FROM Properties WHERE id = ? FOR UPDATE').get(propertyId);
+  if (!property) throw new Error('NOT_FOUND');
+  if (publicBooking && (!property.is_published || property.status !== 'Available')) throw new Error('UNAVAILABLE');
+  const overlap = await db.prepare(
+    `SELECT id FROM Reservations
+     WHERE property_id = ? AND status != 'Cancelled' AND (? IS NULL OR id != ?)
+       AND check_in < ? AND check_out > ? LIMIT 1 FOR UPDATE`
+  ).get(propertyId, exceptId, exceptId, end, start);
+  if (overlap) throw new Error('DOUBLE_BOOKING');
+}
 
 function shiftDateTimeIso(dateStr, timeStr, deltaHours) {
   const [y, m, d] = String(dateStr || '').split('-').map(Number);
@@ -298,17 +329,19 @@ async function logAudit(userId, action, entityType, entityId, details, opts = {}
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      ...corsHeaders,
     });
     return res.end();
   }
 
-  const url = new URL(req.url || '/', `http://localhost:${PORT}`);
-  const pathname = url.pathname;
-
   try {
+    const url = new URL(req.url || '/', `http://localhost:${PORT}`);
+    const pathname = url.pathname;
+    if (production && ['/api/auth/forgot-password', '/api/auth/reset-password',
+      '/api/guest/membership/checkout'].includes(pathname)) {
+      return sendJson(res, 404, { error: 'Endpoint not found' });
+    }
+
     // Health check
     if (pathname === '/api/health' && req.method === 'GET') {
       return sendJson(res, 200, { ok: true, service: 'aureva-dual-admin-api' });
@@ -318,7 +351,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/auth/login' && req.method === 'POST') {
       const { email, password } = await readBody(req);
       const user = await db.prepare('SELECT * FROM Users WHERE email = ?').get(String(email || '').trim().toLowerCase());
-      if (!user || !verifyPassword(String(password || ''), user.password_hash)) {
+      if (!user?.is_active || !verifyPassword(String(password || ''), user.password_hash)) {
         return sendJson(res, 401, { error: 'Invalid email or password' });
       }
       const fullUser = await getUserWithRoles(user.id);
@@ -350,7 +383,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'Please enter a valid email address' });
       }
       const existing = await db.prepare('SELECT id FROM Users WHERE email = ?').get(cleanEmail);
-      if (existing) {
+      if (existing || (production && await hasGuestRecords(cleanEmail))) {
         return sendJson(res, 409, { error: 'An account with this email already exists. Please sign in instead.' });
       }
       const id = `usr-guest-${crypto.randomUUID().slice(0, 8)}`;
@@ -390,7 +423,8 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Please enter a valid email address' });
         }
         if (cleanEmail !== account.email) {
-          if (await db.prepare('SELECT id FROM Users WHERE email = ? AND id != ?').get(cleanEmail, authUser.id)) {
+          if (await db.prepare('SELECT id FROM Users WHERE email = ? AND id != ?').get(cleanEmail, authUser.id) ||
+              (production && await hasGuestRecords(cleanEmail))) {
             return sendJson(res, 409, { error: 'An account with this email already exists' });
           }
           if (!current_password || !verifyPassword(String(current_password), account.password_hash)) {
@@ -410,25 +444,32 @@ const server = http.createServer(async (req, res) => {
       }
       // Provided fields are set exactly as sent (blank mobile/department clears
       // the value); omitted fields keep their current values.
-      await db.prepare(
-        `UPDATE Users
-         SET full_name = CASE WHEN ? THEN ? ELSE full_name END,
-             email = ?,
-             mobile = CASE WHEN ? THEN ? ELSE mobile END,
-             department = CASE WHEN ? THEN ? ELSE department END,
-             password_hash = COALESCE(?, password_hash)
-         WHERE id = ?`
-      ).run(
-        full_name !== undefined ? 1 : 0,
-        full_name !== undefined ? String(full_name).trim() : null,
-        cleanEmail,
-        mobile !== undefined ? 1 : 0,
-        mobile !== undefined ? String(mobile).trim() || null : null,
-        department !== undefined ? 1 : 0,
-        department !== undefined ? String(department).trim() || null : null,
-        newHash,
-        authUser.id
-      );
+      await withTransaction(async () => {
+        if (cleanEmail !== account.email) {
+          await db.prepare('UPDATE Guests SET email = ? WHERE email = ?').run(cleanEmail, account.email);
+          await db.prepare('UPDATE Memberships SET email = ? WHERE email = ?').run(cleanEmail, account.email);
+          await db.prepare('UPDATE Reviews SET guest_email = ? WHERE guest_email = ?').run(cleanEmail, account.email);
+        }
+        await db.prepare(
+          `UPDATE Users
+           SET full_name = CASE WHEN ? THEN ? ELSE full_name END,
+               email = ?,
+               mobile = CASE WHEN ? THEN ? ELSE mobile END,
+               department = CASE WHEN ? THEN ? ELSE department END,
+               password_hash = COALESCE(?, password_hash)
+           WHERE id = ?`
+        ).run(
+          full_name !== undefined ? 1 : 0,
+          full_name !== undefined ? String(full_name).trim() : null,
+          cleanEmail,
+          mobile !== undefined ? 1 : 0,
+          mobile !== undefined ? String(mobile).trim() || null : null,
+          department !== undefined ? 1 : 0,
+          department !== undefined ? String(department).trim() || null : null,
+          newHash,
+          authUser.id
+        );
+      });
       await logAudit(authUser.id, 'PROFILE_UPDATE', 'User', authUser.id, 'Updated own profile', {
         previousValue: JSON.stringify({ full_name: account.full_name, email: account.email, mobile: account.mobile, department: account.department }),
         newValue: JSON.stringify({
@@ -520,9 +561,13 @@ const server = http.createServer(async (req, res) => {
       if (!propertyId) return sendJson(res, 400, { error: 'property_id is required' });
       const property = await db.prepare('SELECT id FROM Properties WHERE UPPER(id) = UPPER(?)').get(propertyId);
       if (!property) return sendJson(res, 404, { error: 'Property not found' });
-      const reviews = await db
-        .prepare('SELECT * FROM Reviews WHERE property_id = ? ORDER BY created_at DESC')
-        .all(property.id);
+      const viewer = await authenticateRequest(req);
+      const reviews = (await db
+        .prepare(`SELECT id, property_id, guest_name, rating, title, body, created_at, updated_at,
+                         guest_email = ? AS is_own
+                  FROM Reviews WHERE property_id = ? ORDER BY created_at DESC`)
+        .all(viewer?.email ?? '', property.id))
+        .map((review) => ({ ...review, is_own: Boolean(review.is_own) }));
       const average = reviews.length
         ? Math.round((reviews.reduce((s, r) => s + Number(r.rating), 0) / reviews.length) * 10) / 10
         : 0;
@@ -719,8 +764,10 @@ const server = http.createServer(async (req, res) => {
           }
           cleanRoomId = roomRow.id;
         }
-        const todayRow = await db.prepare("SELECT CURDATE() AS today").get();
-        if (String(check_in) < todayRow.today) {
+        if (![check_in, check_out].every(isCalendarDate)) {
+          return sendJson(res, 400, { error: 'Invalid stay dates' });
+        }
+        if (check_in < new Date().toISOString().slice(0, 10)) {
           return sendJson(res, 400, { error: 'Check-in cannot be in the past' });
         }
         const nights = Math.round((new Date(check_out) - new Date(check_in)) / 86400000);
@@ -747,14 +794,7 @@ const server = http.createServer(async (req, res) => {
         const tierId = await activeMembershipTierId(guestUser.email);
         const pricing = computeBookingPricing(property, nights, tierId);
         const created = await withTransaction(async () => {
-          const overlap = await db
-            .prepare(
-              `SELECT id FROM Reservations
-               WHERE property_id = ? AND status != 'Cancelled'
-                 AND check_in < ? AND check_out > ?`
-            )
-            .get(dbPropertyId, check_out, check_in);
-          if (overlap) throw new Error('DOUBLE_BOOKING');
+          await checkAvailability(dbPropertyId, check_in, check_out, null, production);
           let guest = await db.prepare('SELECT id FROM Guests WHERE email = ?').get(guestUser.email);
           if (!guest) {
             const guestId = `GST-${crypto.randomUUID().slice(0, 8)}`;
@@ -909,20 +949,11 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 403, { error: `You do not have permission to ${action} ${module}.` });
         return true;
       };
-      const guardGuestScope = async (guestId, { allowUnlinked = false } = {}) => {
+      const guardGuestScope = async (guestId) => {
         if (isSuperAccount) return false;
-        const row = await db
-          .prepare('SELECT property_id FROM Reservations WHERE guest_id = ? LIMIT 1')
-          .get(guestId);
-        if (!row) {
-          // No bookings anywhere: nothing to scope against. Deletes are allowed
-          // (the record can only be reached from a scoped list); edits are not.
-          if (allowUnlinked) return false;
-          sendJson(res, 403, { error: 'This guest is not linked to your assigned villa.' });
-          return true;
-        }
-        if (allowedVillaIds.includes(row.property_id)) return false;
-        sendJson(res, 403, { error: 'This guest is not linked to your assigned villa.' });
+        const villas = await db.prepare('SELECT DISTINCT property_id FROM Reservations WHERE guest_id = ?').all(guestId);
+        if (villas.length && villas.every((row) => allowedVillaIds.includes(row.property_id))) return false;
+        sendJson(res, 403, { error: 'Guest records must be limited to your assigned villas.' });
         return true;
       };
 
@@ -1284,8 +1315,12 @@ const server = http.createServer(async (req, res) => {
         if (!existingReservation) return sendJson(res, 404, { error: 'Booking not found' });
         if (denyWrongVilla(existingReservation.property_id)) return;
         await withTransaction(async () => {
-          const existing = await db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
+          const existing = await db.prepare('SELECT * FROM Reservations WHERE id = ? FOR UPDATE').get(resId);
           if (!existing) throw new Error('NOT_FOUND');
+          if (!isSuperAccount && !allowedVillaIds.includes(existing.property_id)) throw new Error('NOT_FOUND');
+          if (existing.status === 'Cancelled' && status !== 'Cancelled') {
+            await checkAvailability(existing.property_id, existing.check_in, existing.check_out, resId);
+          }
           await db.prepare('UPDATE Reservations SET status = ? WHERE id = ?').run(status, resId);
           if (status === 'Checked-Out' && existing.status !== 'Checked-Out') {
             await createCheckoutTurnoverTask(existing.property_id, existing.check_out, existing.check_out_time);
@@ -1325,6 +1360,9 @@ const server = http.createServer(async (req, res) => {
         if (email !== undefined) {
           cleanEmail = String(email).trim().toLowerCase();
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return sendJson(res, 400, { error: 'Please enter a valid email address' });
+          if (!isSuperAccount && cleanEmail !== existing.email) {
+            return sendJson(res, 403, { error: 'Only a Super Admin can change a guest email.' });
+          }
           if (await db.prepare('SELECT id FROM Guests WHERE email = ? AND id != ?').get(cleanEmail, guestId)) {
             return sendJson(res, 409, { error: 'A guest with this email already exists' });
           }
@@ -1352,7 +1390,7 @@ const server = http.createServer(async (req, res) => {
         const guestId = pathname.split('/').pop();
         const existing = await db.prepare('SELECT * FROM Guests WHERE id = ?').get(guestId);
         if (!existing) return sendJson(res, 404, { error: 'Guest not found' });
-        if (await guardGuestScope(guestId, { allowUnlinked: true })) return;
+        if (!isSuperAccount) return sendJson(res, 403, { error: 'Only a Super Admin can delete guests.' });
         const bookingCount = Number((await db.prepare('SELECT COUNT(*) as c FROM Reservations WHERE guest_id = ?').get(guestId)).c || 0);
         try {
           await withTransaction(async () => {
@@ -2582,7 +2620,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, {
           'Content-Type': 'text/csv',
           'Content-Disposition': `attachment; filename="${filename}"`,
-          'Access-Control-Allow-Origin': '*',
+          ...corsHeaders,
         });
         return res.end(csv);
       }
@@ -2946,16 +2984,7 @@ const server = http.createServer(async (req, res) => {
           cleanRoomId = roomRow.id;
         }
         const created = await withTransaction(async () => {
-          const overlap = await db
-            .prepare(
-              `SELECT id FROM Reservations
-               WHERE property_id = ? AND status != 'Cancelled'
-                 AND check_in < ? AND check_out > ?`
-            )
-            .get(property_id, check_out, check_in);
-          if (overlap) {
-            throw new Error('DOUBLE_BOOKING');
-          }
+          await checkAvailability(property_id, check_in, check_out);
           let guest = await db.prepare('SELECT id FROM Guests WHERE email = ?').get(guest_email);
           if (!guest) {
             const guestId = `GST-${crypto.randomUUID().slice(0, 8)}`;
@@ -3009,7 +3038,7 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { error: 'Source must be Direct or OTA' });
         }
         await withTransaction(async () => {
-          const existing = await db.prepare('SELECT * FROM Reservations WHERE id = ?').get(resId);
+          const existing = await db.prepare('SELECT * FROM Reservations WHERE id = ? FOR UPDATE').get(resId);
           if (!existing) throw new Error('NOT_FOUND');
           const effProperty = property_id ?? existing.property_id;
           const effIn = check_in ?? existing.check_in;
@@ -3017,16 +3046,7 @@ const server = http.createServer(async (req, res) => {
           const nights = Math.round((new Date(effOut) - new Date(effIn)) / 86400000);
           if (!Number.isFinite(nights) || nights < 1) throw new Error('INVALID_DATES');
           const effStatus = status ?? existing.status;
-          if (effStatus !== 'Cancelled') {
-            const overlap = await db
-              .prepare(
-                `SELECT id FROM Reservations
-                 WHERE property_id = ? AND status != 'Cancelled' AND id != ?
-                   AND check_in < ? AND check_out > ?`
-              )
-              .get(effProperty, resId, effOut, effIn);
-            if (overlap) throw new Error('DOUBLE_BOOKING');
-          }
+          if (effStatus !== 'Cancelled') await checkAvailability(effProperty, effIn, effOut, resId);
           let effGuestId = existing.guest_id;
           if (guest_email !== undefined || guest_name !== undefined) {
             const currentGuest = await db.prepare('SELECT * FROM Guests WHERE id = ?').get(existing.guest_id);
@@ -3513,7 +3533,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, {
           'Content-Type': 'text/csv',
           'Content-Disposition': 'attachment; filename="aureva-portfolio-report.csv"',
-          'Access-Control-Allow-Origin': '*',
+          ...corsHeaders,
         });
         return res.end([header, ...rows].join('\n'));
       }
@@ -3524,6 +3544,9 @@ const server = http.createServer(async (req, res) => {
     if (err instanceof Error && err.message === 'INSUFFICIENT_STOCK') {
       return sendJson(res, 409, { error: 'Insufficient available stock for atomic transfer' });
     }
+    if (err instanceof Error && err.message === 'UNAVAILABLE') {
+      return sendJson(res, 409, { error: 'This property is currently unavailable' });
+    }
     if (err instanceof Error && err.message === 'DOUBLE_BOOKING') {
       return sendJson(res, 409, { error: 'Double booking prevented: property already reserved for these dates' });
     }
@@ -3533,10 +3556,10 @@ const server = http.createServer(async (req, res) => {
     if (err instanceof Error && err.message === 'INVALID_DATES') {
       return sendJson(res, 400, { error: 'Check-out must be after check-in' });
     }
-    return sendJson(res, 500, { error: err instanceof Error ? err.message : 'Internal server error' });
+    return sendJson(res, 500, { error: !production && err instanceof Error ? err.message : 'Internal server error' });
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`AUREVA Dual Admin API running on http://localhost:${PORT}`);
+server.listen(PORT, production ? '127.0.0.1' : undefined, () => {
+  console.log(`AUREVA Dual Admin API running on http://localhost:${server.address().port}`);
 });

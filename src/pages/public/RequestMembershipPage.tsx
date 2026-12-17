@@ -72,8 +72,7 @@ export function RequestMembershipPage() {
           </h1>
           <p className="mt-4 text-sm leading-relaxed text-[#49372B]">
             Every tier includes priority access across all 18 private UK estates, direct booking savings, and
-            curated concierge support. Choose the plan that matches how often you travel. Membership activates
-            immediately on payment, and only one offer applies per booking — offers are never stacked.
+            curated concierge support. Choose the plan that matches how often you travel. Only one offer applies per booking.
           </p>
 
         </div>
@@ -172,7 +171,7 @@ export function RequestMembershipPage() {
                 <span className="text-sm font-normal text-[#5B4632]">/ year</span>
               </p>
               <p className="mt-0.5 text-xs text-[#5B4632]">
-                {selectedTier.joiningNote}. Pay at checkout to activate instantly — no approval wait.
+                {selectedTier.joiningNote}. {import.meta.env.PROD ? 'Online enrolment is currently unavailable.' : 'Pay at checkout to activate instantly.'}
               </p>
             </div>
 
@@ -185,10 +184,10 @@ export function RequestMembershipPage() {
               </Link>
             ) : (
               <Link
-                to={checkoutPath}
+                to={import.meta.env.PROD ? ROUTES.villas : checkoutPath}
                 className="inline-flex items-center justify-center bg-[#18271D] px-6 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-[#F5F0E7] hover:bg-[#24382B]"
               >
-                {guestSession
+                {import.meta.env.PROD ? 'Browse villas' : guestSession
                   ? existingMembership
                     ? `Continue to Checkout — Switch to ${selectedTier.id}`
                     : `Continue to Checkout — ${selectedTier.id}`

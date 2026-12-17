@@ -2,11 +2,17 @@ import mysql from 'mysql2/promise';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 
-if (existsSync('.env')) {
+const production = process.env.NODE_ENV === 'production';
+if (production && (!process.env.MYSQL_DATABASE || !process.env.MYSQL_USER || !process.env.MYSQL_PASSWORD ||
+    !process.env.MYSQL_SOCKET || process.env.MYSQL_USER === 'root')) {
+  throw new Error('Production requires a dedicated MySQL account, database and local socket');
+}
+if (!production && existsSync('.env')) {
   process.loadEnvFile('.env');
 }
 
 const MYSQL_CONFIG = {
+  socketPath: process.env.MYSQL_SOCKET,
   host: process.env.MYSQL_HOST || '127.0.0.1',
   port: Number(process.env.MYSQL_PORT || 3306),
   user: process.env.MYSQL_USER || 'root',
@@ -14,8 +20,9 @@ const MYSQL_CONFIG = {
   database: process.env.MYSQL_DATABASE || 'aureva',
   waitForConnections: true,
   connectionLimit: 10,
-  multipleStatements: true,
-  allowPublicKeyRetrieval: true,
+  multipleStatements: !production,
+  dateStrings: ['DATE'],
+  timezone: 'Z',
 };
 
 let pool = null;
@@ -26,6 +33,9 @@ const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 function normalizeParams(params) {
   return params.map((v) => {
     if (v === undefined) return null;
+    if (v !== null && typeof v === 'object' && !(v instanceof Date)) {
+      throw new TypeError('Expected a scalar query parameter');
+    }
     if (typeof v === 'string' && ISO_DATETIME_RE.test(v)) {
       return v.slice(0, 19).replace('T', ' ');
     }
@@ -35,6 +45,10 @@ function normalizeParams(params) {
 
 export async function getPool() {
   if (pool) return pool;
+  if (production) {
+    pool = mysql.createPool(MYSQL_CONFIG);
+    return pool;
+  }
   const { database, ...baseConfig } = MYSQL_CONFIG;
   const initConn = await mysql.createConnection(baseConfig);
   await initConn.query(
@@ -47,8 +61,8 @@ export async function getPool() {
 }
 
 export async function exec(sql) {
-  const p = await getPool();
-  await p.query(sql);
+  const executor = txStorage.getStore() || (await getPool());
+  await executor.query(sql);
 }
 
 export async function all(sql, params = []) {

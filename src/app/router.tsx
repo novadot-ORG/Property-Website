@@ -113,7 +113,7 @@ export const router = createBrowserRouter([
       { path: ROUTES.villaDetail(), element: withSuspense(<VillaDetailPage />) },
       { path: ROUTES.experiences, element: withSuspense(<ExperiencesPage />) },
       { path: ROUTES.membership, element: withSuspense(<RequestMembershipPage />) },
-      { path: ROUTES.membershipCheckout, element: withSuspense(<MembershipCheckoutPage />) },
+      { path: ROUTES.membershipCheckout, element: import.meta.env.PROD ? <Navigate to={ROUTES.membership} replace /> : withSuspense(<MembershipCheckoutPage />) },
       { path: ROUTES.about, element: withSuspense(<AboutPage />) },
       { path: ROUTES.contact, element: withSuspense(<ContactPage />) },
       { path: ROUTES.journal, element: withSuspense(<JournalPage />) },
